@@ -70,8 +70,8 @@ or claim that the product is ready.
 6. **CONFIRMED CHOICE — publication.** The intended product repository is public
   [`stuartpa/tthp`](https://github.com/stuartpa/tthp) under the MIT License. The
   public GitHub repository exists, the local `origin` targets it, and the local
-  `LICENSE` contains the MIT License. Verification of the first `main` push remains
-  part of repository setup.
+  `LICENSE` contains the MIT License. The initial `main` branch was pushed, is the
+  GitHub default branch, and tracks `origin/main`.
 7. **CONFIRMED CHOICE — engineering method.** The product will be built with
    EngLoopKit and SpecExplorerKit (SEK). This records a method, not readiness:
    readiness can be established only by later model, exploration, conformance,
@@ -780,7 +780,7 @@ application-specific behavior into the TTHP domain.
 | Stuart's narrative in the 2026-07-10 conversation | CONFIRMED FACT / CHOICE | Primary source for product history, terminology, cultural purpose, domain invariants, MVP provider/channel, authority, privacy, publication, and scope. Relevant material has been extracted inline throughout this SEED. |
 | Screenshots supplied in the conversation | SCREENSHOT OBSERVATION | Evidence for long-running dated pages, a stable live page, four visible sections, nested/list/link/date structures, and strikethrough. Not yet durable or safe as fixtures. |
 | Historical OneNote corpus | OPEN SOURCE MATERIAL | More than ten years of examples exist, but consented/redacted samples or exports have not yet been gathered into the repository. |
-| Git/GitHub setup on 2026-07-10 | REPOSITORY OBSERVATION | The local repository was initialized on `main`; public `stuartpa/tthp` was created; and `origin` points to `https://github.com/stuartpa/tthp.git`. First-push verification remains pending until the initial commit is published. |
+| Git/GitHub setup on 2026-07-10 | REPOSITORY OBSERVATION | The local repository was initialized on `main`; public `stuartpa/tthp` was created; and `origin` points to `https://github.com/stuartpa/tthp.git`. Initial commit `5737ea5` matched local `HEAD`, upstream, and remote `main`; GitHub reported public visibility, `main` as default, and the MIT License. |
 
 No existing TTHP implementation code, SP specification, ARC decision, MDL model, CRD
 exploration, COV report, incident, post-mortem, or durable historical fixture was found
@@ -960,7 +960,7 @@ These questions deliberately exclude choices already confirmed above.
 - [ ] Teams interaction details, sharing roles, accessibility criteria, success
   measures, and representative scale targets are agreed.
 - [x] The public GitHub repository exists and the local `origin` is configured.
-- [ ] The initial `main` push and its upstream tracking are verified.
+- [x] The initial `main` push and its upstream tracking are verified.
 - [ ] The contribution and release process is defined.
 - [ ] Gathering has been reviewed with Stuart and this document's status can move from
   `GATHERING` without erasing the remaining questions.
