@@ -1,0 +1,1 @@
+../../.specify/extensions/engloopkit/.specify-dev/agent-commands/copilot/speckit.engloopkit.coverage.agent.md

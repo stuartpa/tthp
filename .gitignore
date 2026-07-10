@@ -1,0 +1,29 @@
+# Build output
+bin/
+obj/
+out/
+artifacts/
+coverage/
+TestResults/
+
+# Local IDE state
+.vs/
+*.user
+*.suo
+*.swp
+*~
+
+# Local secrets and environment overrides
+.env
+.env.*
+!.env.example
+secrets.json
+
+# OS files
+.DS_Store
+Thumbs.db
+
+# Logs and temporary files
+*.log
+*.tmp
+*.bak
