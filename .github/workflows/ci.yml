@@ -1,0 +1,43 @@
+name: ci
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  skill-tests:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Helper self-test
+        run: python skills/tthp/scripts/test_tthp_store.py
+        env:
+          PYTHONDONTWRITEBYTECODE: "1"
+      - name: Version and changelog consistency
+        run: python -m unittest discover -s tests -v
+        env:
+          PYTHONDONTWRITEBYTECODE: "1"
+
+  factory:
+    permissions:
+      contents: read
+    uses: stuartpa/copilot-plugins-factory/.github/workflows/plugin-ci.yml@main
+    with:
+      skill_dir: skills/tthp
+    secrets: inherit
+
+  release:
+    needs: [skill-tests, factory]
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    permissions:
+      contents: write
+    uses: stuartpa/copilot-plugins-factory/.github/workflows/plugin-release.yml@main
+    with:
+      skill_dir: skills/tthp
+    secrets: inherit

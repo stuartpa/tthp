@@ -1,0 +1,162 @@
+# TTHP events reference (schema 1)
+
+Read this before writing an event, rolling over, recovering, or replaying by hand. `scripts/tthp_store.py` implements exactly these rules.
+
+## 1. Event file
+
+| Field | Required | Meaning |
+|---|---|---|
+| `schema_version` | yes | Always `1`. |
+| `event_id` | yes | A new random UUID; also part of the file name. |
+| `timestamp` | yes | UTC ISO 8601 ending in `Z`, later than the newest existing event. |
+| `operation` | yes | One operation from section 4. |
+| `target` | yes | Always `tthp`. |
+| `payload` | yes | A JSON object whose contents depend on the operation. |
+| `precondition` | no | `{"head_event_id": "<newest event_id you read>"}`; reveals two devices writing at once. |
+| `integrity` | no | `{"algorithm": "sha256", "canonical_json": "sort_keys=true,separators=(comma,colon),ensure_ascii=false", "digest": "<hex>"}` |
+
+File name: `tthp-event-<YYYYMMDDTHHMMSSZ>-<event_id>.json` in `Events/`. Readers accept any `.json` file in `Events/` or its subfolders, so older names keep working.
+
+**Integrity.** The digest is SHA-256 over the UTF-8 bytes of the event without its `integrity` member, serialized with keys sorted at every level, `,` and `:` separators with no spaces, and non-ASCII characters kept as they are (Python: `json.dumps(obj, sort_keys=True, separators=(',', ':'), ensure_ascii=False)`). Only write `integrity` when code computed it. An event without it is accepted; an event whose digest does not match is skipped, because its content changed after it was written.
+
+## 2. State
+
+The bootstrap's `payload.state` is the starting state. Replay derives `next_sl`, `next_pom` and `applied_event_ids`.
+
+| Key | Type | Notes |
+|---|---|---|
+| `schema_version` | 1 | |
+| `owner` | text | The owner's name or address. |
+| `cycle` | number | Cycle of the master page `TTHP`. |
+| `priorities`, `top_of_mind`, `timeline`, `hygiene` | lists | Items below; list order is display order. |
+| `swim_lanes`, `poms` | lists | Items below. |
+| `notes` | list | `{"date", "text", "page"?}`; plain strings from older data show as undated. |
+| `settings` | object | See SKILL.md section 8. |
+| `historical_max_pom`, `highest_allocated_sl` | numbers | Highest numbers used before this TTHP began (0 if none). |
+| `pages` | list, optional | Forum pages `{"name": "TTHP <forum>", "cadence", "cycle", "next_occurrence"?, "countdown"?, "links"?, "people"?}`, and optionally metadata for `TTHP` itself. |
+| `rollovers` | list, optional | `{"page", "closed_cycle", "date", "snapshot_ref"?}` |
+| `rejected_events` | list, optional | `{"event_id", "operation", "reason"}` for events that replay could not apply. |
+
+Item fields (extra fields are kept):
+
+| Collection | ID | Fields |
+|---|---|---|
+| priorities | `P<n>` | `text`, `status` (`open`, `blocked`, `waiting`, `risk`, `done`), `origin` (`ToM`, `TL`, `Hyg`, `Decision`), `owner`, `due`, `swim_lane_id`, `waiting_on`, `links`, `page`, `completed_on`, `archived_cycle` |
+| top_of_mind | `TOM<n>` | `text`, `status` (`active`, `blocked`, `waiting`, `risk`, `done`), `source`, `captured_on`, `links`, `page`, `completed_on`, `archived_cycle` |
+| timeline | `TL<n>` | `text`, `date` (`YYYY-MM-DD`, `YYYY-MM` or `?`), `confirmed`, `status`, `links`, `page`, `completed_on`, `archived_cycle` |
+| hygiene | `H<n>` | `text`, `cadence` (`daily`, `weekly`, `fortnightly`, `monthly`, `quarterly`), `grade` (`A`–`F`, `?` or null), `last_checked`, `page` |
+| swim_lanes | `SL<n>` | `name`, `status` (`active`, `parked`, `done`), `goal`, `owner`, `next_action`, `links`, `priority_ids`, `created_on`, `log` (`[{"date", "text"}]`) |
+| poms | `POM<n>` | `title`, `started_on`, `timebox_minutes`, `swim_lane_id`, `priority_id`, `outcome`, `runbook` (true or false), `links`, `log` |
+
+An item without `page` belongs to the master page `TTHP`.
+
+## 3. Replay
+
+1. Read every `.json` file in `Events/` and its subfolders. Skip, with a warning, any file that is not valid JSON, is not a schema 1 event, or fails its integrity check.
+2. Identical copies of one `event_id` count once. Different content under one `event_id`: apply none of them, and warn.
+3. Sort by `timestamp` (compared as times, not text), then by `event_id`.
+4. The earliest `bootstrap.initialize` is the bootstrap. With no bootstrap at all, stop. Later bootstraps, and events older than the bootstrap, are rejected.
+5. Start from the bootstrap state, compute `next_sl` and `next_pom`, and set `applied_event_ids` to the bootstrap's ID.
+6. Apply each later event to a copy of the state. If any rule in section 4 fails, the whole event (a whole `batch` included) is rejected: the state is unchanged and `{"event_id", "operation", "reason"}` is appended to `rejected_events`. Otherwise the copy becomes the state, the counters are recomputed and the ID is appended to `applied_event_ids`.
+7. If an event's `precondition.head_event_id` is not the event processed just before it, warn that two devices wrote at about the same time; the event is still applied if it is valid.
+
+Counters: `next_sl = max(highest_allocated_sl, every SL number) + 1` and `next_pom = max(historical_max_pom, every POM number) + 1`. Other IDs take the next free number in their own list. Numbers never go down and are never reused, because nothing is ever deleted.
+
+## 4. Operations
+
+`day` is the date part of the event's timestamp. `collection` is one of `priorities`, `top_of_mind`, `timeline` or `hygiene`.
+
+| Operation | Payload | Effect and rules |
+|---|---|---|
+| `bootstrap.initialize` | `state`, optional `provenance` | First event only. |
+| `tom.add` | `text`, optional `source`, `captured_on`, `page`, `links` | Adds `TOM<n>` with status `active`; `captured_on` defaults to `day`. |
+| `priority.add` | `text`, optional `origin`, `owner`, `due`, `swim_lane_id`, `page`, `links`, `status` | Adds `P<n>` at the end; `origin` defaults to `Decision` and `status` to `open`. |
+| `timeline.add` | `text`, optional `date`, `confirmed`, `page`, `links` | Adds `TL<n>`. Never invent the date. |
+| `hygiene.add` | `text`, optional `cadence`, `grade`, `last_checked`, `page` | Adds `H<n>`. |
+| `note.add` | `text`, optional `date`, `page` | Appends a note; `date` defaults to `day`. |
+| `item.strike` | `collection`, `id`, optional `completed_on` | Sets status `done`; `completed_on` defaults to `day`. Not for hygiene; rejected if already struck. |
+| `item.status` | `collection` (not hygiene), `id`, `status`, optional `waiting_on` | Sets any status except `done`; also reopens a struck or archived item. |
+| `item.update` | `collection`, `id`, `changes` | Merges `changes`; cannot change `id`, `status`, `completed_on` or `archived_cycle`. |
+| `hygiene.grade` | `id`, `grade`, optional `last_checked` | Grade `A`–`F` or `?`; `last_checked` defaults to `day`. |
+| `priority.reorder` | `ids`, optional `page` | `ids` lists every open (not struck, not archived) priority on that page exactly once, and they take those positions in the new order. Struck items stay where they are. |
+| `swim_lane.create` | `title` (or `name`), optional `id`, `goal`, `owner`, `next_action`, `links`, `priority_ids`, `status` | Creates `SL<next_sl>`. If `id` is given and is not `SL<next_sl>`, the event is rejected. |
+| `swim_lane.update` | `id`, `changes` | Merges `changes` (not `id`); status must be `active`, `parked` or `done`. |
+| `swim_lane.log` | `id`, `text`, optional `date` | Appends `{"date", "text"}` to the lane's `log`. |
+| `pom.create` | `title`, optional `id`, `swim_lane_id`, `priority_id`, `timebox_minutes`, `started_on` | Creates `POM<next_pom>` with the timebox from settings. Same `id` rule as swim lanes. |
+| `pom.update` | `id`, `changes` | Merges `changes`, for example `outcome`, `runbook` or `links`. |
+| `pom.log` | `id`, `text`, optional `date` | Appends to the POM's `log`. |
+| `page.create` | `name` (`TTHP <forum>`), optional `cadence`, `next_occurrence`, `countdown`, `links`, `people` | Adds a forum page at cycle 1. |
+| `page.update` | `name`, `changes` | Merges `changes` (not `name` or `cycle`). For `TTHP` itself this stores `countdown` (`{"date", "text"}`), `links` and `cadence`. |
+| `page.rollover` | optional `page` (default `TTHP`), `snapshot_ref` | Struck items on that page get `archived_cycle` set to the closing cycle; the page's cycle goes up by one; a record is added to `rollovers`. |
+| `settings.update` | `changes` | Merges into `settings`. |
+| `batch` | `events`: a list of `{"operation", "payload"}` | Applies the steps in order, all or nothing. No nested `batch` or `bootstrap.initialize`. |
+
+Any other operation is rejected. References must exist: `swim_lane_id`, `priority_id`, `priority_ids` and `page` (create forum pages first).
+
+## 5. Snapshots
+
+```json
+{
+  "schema_version": 1,
+  "snapshot_id": "<uuid>",
+  "created_at": "<UTC timestamp>",
+  "source": "full replay",
+  "included_event_ids": ["<every processed event, applied or rejected, in replay order>"],
+  "state": {"<the replayed state>": "..."},
+  "state_sha256": "<optional SHA-256 of the canonical state>",
+  "integrity": {"<optional, as for events>": "..."}
+}
+```
+
+File name: `tthp-snapshot-<YYYYMMDDTHHMMSSZ>-<snapshot_id>.json` in `Snapshots/`.
+
+A snapshot is trusted only when it parses, its integrity and `state_sha256` (when present) match, its `included_event_ids` are exactly the first events of the full replay, and its `state` equals the replayed state at its last event. Otherwise it is ignored with a warning. If it lists events that are missing from `Events/`, list the folder again before trusting anything: the listing may be incomplete or files may have been removed.
+
+**Replaying by hand:** take the newest snapshot, then apply every event whose ID is not in its `included_event_ids`, in `(timestamp, event_id)` order, following section 4.
+
+## 6. Two devices and conflicts
+
+Cloud folders have no transactions, so two devices can write at the same moment. Replay keeps the outcome deterministic:
+- Always read fresh state immediately before writing, and set `precondition.head_event_id`.
+- Put announced SL and POM numbers in the payload `id`. A clash rejects the later event instead of renumbering it, so a number the owner has seen never changes meaning.
+- Item numbers (`P`, `TOM`, `TL`, `H`) are assigned at replay: if two devices add items at once, the later one takes the next number. Report IDs from the verified read-back.
+- Rejected events stay in history and are listed in `rejected_events`. Tell the owner and offer to save the change again.
+- Use the same skill version on every device.
+
+## 7. Recovery
+
+- Never edit, move or delete a file to "fix" TTHP. Every repair is a new event, such as `item.update`, `item.status` or a re-created item.
+- A damaged or conflicting file is skipped and reported. Removing it is the owner's decision and action, never yours.
+- If `Events/` is lost but a snapshot survives, offer (with the owner's approval) to start a new home folder whose bootstrap `state` is the snapshot's `state` without `next_sl`, `next_pom`, `applied_event_ids` and `rejected_events`, with a `provenance` naming the snapshot.
+- Moving from another system: put its highest numbers in `historical_max_pom` and `highest_allocated_sl` at set-up, then import its items as one `batch`.
+
+## 8. Example bootstrap
+
+```json
+{
+  "schema_version": 1,
+  "event_id": "5f0e8a52-8c1b-4d43-9a6e-2b7f0c4d9e11",
+  "timestamp": "2027-01-04T07:00:00Z",
+  "operation": "bootstrap.initialize",
+  "target": "tthp",
+  "payload": {
+    "state": {
+      "schema_version": 1,
+      "owner": "Alex Example",
+      "cycle": 1,
+      "priorities": [],
+      "top_of_mind": [],
+      "timeline": [],
+      "hygiene": [{"id": "H1", "text": "Inbox triage", "cadence": "daily", "grade": "?", "last_checked": null}],
+      "swim_lanes": [],
+      "poms": [],
+      "notes": [],
+      "pages": [{"name": "TTHP Weekly sync", "cadence": "weekly", "cycle": 1}],
+      "settings": {"time_zone": "America/Chicago", "working_hours": "08:00-17:00", "pom_timebox_minutes": 25, "top_of_mind_limit": 7},
+      "historical_max_pom": 0,
+      "highest_allocated_sl": 0
+    },
+    "provenance": {"source": "set-up conversation"}
+  }
+}
+```
