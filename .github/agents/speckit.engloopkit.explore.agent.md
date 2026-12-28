@@ -1,1 +1,0 @@
-../../.specify/extensions/engloopkit/.specify-dev/agent-commands/copilot/speckit.engloopkit.explore.agent.md

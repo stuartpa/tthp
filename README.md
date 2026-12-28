@@ -1,43 +1,28 @@
 # TTHP
 
-TTHP is a durable personal and engineering-management system built around four
-connected views:
+**Top of Mind, Timeline, Hygiene → Priorities.** A Microsoft 365 Copilot skill for running a job: capture what is on your mind, dated commitments and recurring upkeep, turn them into one owner-ordered priority list, and track numbered swim lanes and POM timeboxes. Every change is saved as a new append-only file in a folder you own; nothing is overwritten.
 
-- **Top of Mind** — what currently needs attention.
-- **Timeline** — commitments and events in time.
-- **Hygiene** — recurring or easily neglected work which causes trouble when left
-  undone.
-- **Priorities** — what follows from considering the other three together.
+Built and released by [copilot-plugins-factory](https://github.com/stuartpa/copilot-plugins-factory).
 
-It is sometimes written **TTH→P**: Top of Mind, Timeline, and Hygiene lead to the
-day's Priorities.
+## Install
 
-The defining rule is that completed work is struck through, not deleted. When the
-live TTHP changes significantly, rollover preserves a complete, dated, immutable
-snapshot before completed items are removed from the stable live page.
+1. Download `tthp-<version>.zip` from the [latest release](https://github.com/stuartpa/tthp/releases/latest). Skills require Microsoft 365 Copilot (Premium).
+2. For an upgrade, open Copilot **Plugins**, remove the existing `tthp` skill, refresh and confirm it is gone. Skip this for a first install.
+3. Choose **Plugins > Add > Upload** and upload the ZIP once.
+4. Refresh and confirm exactly one `tthp` entry remains and is switched on.
+5. In a new chat, ask `tthp what version are you?` and confirm it reports the release version.
 
-This repository will turn the practice into a provider- and channel-pluggable product.
-The first concrete provider is Microsoft OneNote and the first conversational channel
-is Microsoft Teams. OneNote remains authoritative in the first release.
+Your TTHP data lives in your own folder (Events/ and Snapshots/) and is not part of the package; upgrading does not touch it.
 
-## Engineering loop
+## Use
 
-TTHP is being built with [EngLoopKit](https://github.com/stuartpa/engloopkit) and
-[SpecExplorerKit (SEK)](https://github.com/stuartpa/sek).
+Say **show my TTHP**, **start my day**, **TOM: …**, **strike P3**, **new swim lane …**, **new POM …**, **what's stinking?**, **close my day** or **roll over**. See [SKILL.md](skills/tthp/SKILL.md) for every routine and [EVENTS.md](skills/tthp/references/EVENTS.md) for the storage format.
 
-- Stage 0 memory: [`engloop/seeds/SEED001_tthp.md`](engloop/seeds/SEED001_tthp.md)
-- Artifact conventions: [`engloop/standards.md`](engloop/standards.md)
-- Monotonic counters: [`engloop/numbering-registry.md`](engloop/numbering-registry.md)
+## Develop
 
-The initial seed deliberately remains a gathering document while historical TTHP
-pages are studied. It records confirmed invariants separately from design inferences.
+```
+python skills/tthp/scripts/test_tthp_store.py
+python -m unittest discover -s tests -v
+```
 
-## Related workshop
-
-The companion [EngLoopKit Workshop](https://github.com/stuartpa/engloop-workshop)
-uses participant-built versions of TTHP to teach the complete EngLoopKit and SEK
-workflow in an all-day, hands-on format.
-
-## License
-
-[MIT](LICENSE)
+To release, bump `version` in `plugin.yaml` and the `Plugin version` line in `SKILL.md`, and add matching sections to `CHANGELOG.md` and `skills/tthp/references/changelog.md`. A push to `main` runs the tests and factory checks, then publishes a versioned ZIP.
