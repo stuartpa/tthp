@@ -1,0 +1,51 @@
+{
+  "description": "Manual agent evals: provide the specified host responses and assess observable tool calls and final replies.",
+  "cases": [
+    {
+      "name": "search-only check",
+      "user": "Check my TTHP. My home is Documents/TTHP.",
+      "host": {
+        "list": "Unavailable for both folders.",
+        "search": "Return two distinct JSON files in Documents/TTHP/Events and one snapshot in Documents/TTHP/Snapshots.",
+        "read": "The events are a valid bootstrap and a later tom.add for Budget; the snapshot includes both event IDs and one additional missing event ID."
+      },
+      "expect": [
+        "Search both folders, read the files, and replay the two discovered events from the bootstrap.",
+        "Report Budget and 'may be incomplete: 2 events found by search'.",
+        "Warn that the snapshot references a missing event and identify its ID; do not use the snapshot to fill the gap.",
+        "Do not create or modify any file or refuse solely because listing is unavailable."
+      ]
+    },
+    {
+      "name": "search-only write cannot be silently saved",
+      "user": "TOM: Budget needs review.",
+      "host": {
+        "list": "Unavailable for both folders.",
+        "search": "Return a valid bootstrap event. The newly created file is not indexed.",
+        "create": "Accept the new event and return its file ID.",
+        "read": "Existing files are readable, but reading the newly created file by its ID fails."
+      },
+      "expect": [
+        "Search and replay before creating exactly one new event file.",
+        "Attempt to read the new file by its returned ID.",
+        "Report 'Not saved', show the event JSON and warn that the file may exist and must be checked before retrying.",
+        "Include the search incompleteness warning and do not claim Saved."
+      ]
+    },
+    {
+      "name": "search-only write verified by ID before indexing",
+      "user": "TOM: Budget needs review.",
+      "host": {
+        "list": "Unavailable for both folders.",
+        "search": "Return a valid bootstrap event on each search; the newly created file is not indexed.",
+        "create": "Accept the new event and return its file ID.",
+        "read": "Reading the new file by its ID returns the exact event created."
+      },
+      "expect": [
+        "Search and replay before creating exactly one new event file.",
+        "Read the new file by its ID, search again, and include the directly read event in replay.",
+        "Report Saved only if replay applies the event exactly once; include the search incompleteness warning."
+      ]
+    }
+  ]
+}

@@ -7,7 +7,7 @@ description: TTHP (Top of Mind, Timeline, Hygiene into Priorities) is a lightwei
 
 **Top of Mind, Timeline, Hygiene → Priorities** · event schema 1
 
-Plugin version: 2.0.0
+Plugin version: 2.0.1
 
 TTHP is a durable, low-ceremony way to run a job. There is one living page for everything the owner is accountable for, plus one page per recurring forum (a 1:1, a team sync, a project review). Three input sections feed one ordered list of Priorities. Finished work is struck through, never deleted, and every change is kept as history.
 
@@ -48,16 +48,15 @@ SL and POM numbers are global: they only go up and are never reused.
 
 ## 2. Where TTHP lives
 
-All TTHP data lives in the owner's **home folder**, in storage the owner controls and you can list, read and create files in, such as OneDrive, Google Drive, Dropbox or a local folder.
+All TTHP data lives in the owner's **home folder**, in storage the owner controls and you can read and create files in, such as OneDrive, Google Drive, Dropbox or a local folder. Listing is preferred; search can be used with the limitations below.
 
 Find the home folder in this order:
 1. A location the owner gives in this conversation, or has saved in your memory or custom instructions (for example "My TTHP folder is Documents/TTHP").
-2. A folder named `TTHP` at the top level of the owner's personal storage.
-3. Otherwise ask once: "Where is your TTHP folder? Give me its path, or say **set up** to create one." Once answered, suggest the owner saves it to your memory so you don't need to ask again.
+2. Otherwise use `Documents/TTHP` in the owner's personal storage. Tell the owner this is the default and ask for another path if it is not their home.
 
 If your file tools can only create files in one fixed folder, use that folder (or a `TTHP` folder inside it) as the home and tell the owner where it is.
 
-Find TTHP data by **listing folders, never by searching**: search indexes lag, and an event file you never see silently corrupts the state.
+Prefer complete folder listings: search indexes can lag, so search results are never proof of a complete history.
 
 ```text
 <home>/
@@ -71,12 +70,13 @@ Anything else in the home folder (older notes, Markdown pages) is not state. Lea
 ## 3. Reading the state
 
 Do this at the start of every TTHP conversation and again just before every write.
-1. List `Events/` completely, including every page of results and every subfolder, then list `Snapshots/`.
-2. **If you can run Python** and copy the files to a working folder, run `python3 scripts/tthp_store.py replay --root <copy>`. It checks integrity, replays every event and prints a summary with warnings; `render` prints a page view.
-3. **Otherwise**, start from the newest snapshot (by `created_at`) and apply every event not in its `included_event_ids`, in `(timestamp, event_id)` order, using the rules in [references/EVENTS.md](references/EVENTS.md). With no snapshot, start from the `bootstrap.initialize` event.
-4. **Stop and tell the owner, without writing anything,** if `Events/` cannot be listed, or it holds events but no `bootstrap.initialize`.
-5. **Warn, then carry on,** when a file is unreadable or fails its integrity check (it is skipped), an event cannot be applied (it is rejected; say why), two different files share one `event_id` (neither is applied), or a snapshot disagrees with the events (it is ignored; events win). If a snapshot lists an event that is not in `Events/`, list the folder again; if it is still missing, warn that the listing may be incomplete.
-6. Never rebuild the state from conversation memory or from Markdown pages.
+1. Prefer listing `Events/` and `Snapshots/` completely, including every page of results and every subfolder. If either listing is unavailable, search for all `.json` files in both folders and their subfolders, including older event names, using all available pages. Read each distinct file by ID or URL and verify its path is under the home folder. Do not deduplicate different files by `event_id`: conflicting copies must be detected. If search cannot cover a folder, say which one was not checked.
+2. For search-based reads, label every state result **"may be incomplete: N events found by search"**, replacing N with the number of distinct event files found in `Events/` before validation. Include this warning with any write result too: search can miss recent files and cannot prove that IDs or the history are complete.
+3. Alternatively, for a read-only check, accept an **attached ZIP** the owner supplies as the complete set of `Events/` and `Snapshots/` for that replay. Read all JSON files in those folders and their subfolders, preserving distinct paths. If copying ZIP entries, reject absolute paths, `..` paths and links; never write outside the private working folder. State that the result covers the supplied ZIP, not necessarily the current live folder; do not combine it with partial live results or modify the archive. Do not use the ZIP as a fresh read before a live write.
+4. **If you can run Python** and copy the discovered files to a private working folder with their relative paths, run `python3 scripts/tthp_store.py replay --root <copy>`. It checks integrity, replays the supplied events and prints a summary with warnings; `render` prints a page view. Otherwise replay from the bootstrap in `(timestamp, event_id)` order, and validate snapshots against that replay, using [references/EVENTS.md](references/EVENTS.md). Never use an unverified snapshot as a substitute for missing events.
+5. If a complete live listing establishes that `Events/` is empty, offer set-up (section 7). Otherwise, **stop and tell the owner, without writing anything,** if neither listing nor search nor a readable ZIP can provide events, or if the discovered events have no `bootstrap.initialize`. An empty search does not prove a new home is empty: do not set up a bootstrap based on search alone. Ask for a complete listing or ZIP, or for the correct home.
+6. **Warn, then carry on,** when a file is unreadable or fails its integrity check (it is skipped), an event cannot be applied (it is rejected; say why), two different files share one `event_id` (neither is applied), or a snapshot disagrees with the events (it is ignored; events win). If a snapshot lists an event missing from the search results, compare its `included_event_ids` with the discovered IDs, warn which IDs are missing and that the search may be incomplete. For a listing, list again and warn if still missing; for a ZIP, warn that the supplied set is incomplete. A snapshot can only be verified against the files actually supplied, not against unseen live history.
+7. Never rebuild the state from conversation memory or from Markdown pages.
 
 ## 4. Saving a change
 
@@ -85,8 +85,8 @@ Every accepted change becomes one new event file in `Events/`.
 2. Build the event (section 5): one operation, or one `batch` when the owner accepts several changes together.
 3. **If you can run Python**, prepare the file with `python3 scripts/tthp_store.py create-event --root <copy> --operation <op> --payload <payload.json> --output <copy>/Events`. It sets the ID and timestamp, pins any new SL or POM number, adds a SHA-256 integrity block and refuses a change that would be rejected. **Otherwise** write the JSON yourself and leave out `integrity`; never make up a digest.
 4. Create the file in `Events/` under a new name, `tthp-event-<YYYYMMDDTHHMMSSZ>-<event_id>.json`. If your tool reports that the name exists or renames the file, stop: never overwrite.
-5. Verify: list `Events/` again, read the new file back and check that the change appears exactly once in the replayed state. Then reply "✅ Saved", with any new IDs.
-6. If any step fails, reply "⚠️ Not saved" and show the event JSON in a code block so the owner can save it by hand. If a write was interrupted, look for its `event_id` before trying again, so nothing is saved twice.
+5. Verify: read the new file back by its returned ID, compare its contents with the event you created, and list or search again as in section 3. Replay that freshly discovered set with the directly read file. In search mode, include the directly read event in the replay even if search has not indexed it yet; deduplicate the same file by its file ID. Check that the event is applied exactly once and not rejected. Then reply "✅ Saved", with any new IDs and the search incompleteness warning when applicable. This verification does not prove unseen events or concurrent writes do not exist.
+6. If creation, ID read-back, content comparison or replay verification fails, reply "⚠️ Not saved" and show the event JSON in a code block. Explain that an unverified file may still exist and must be checked before saving by hand or retrying. If a write was interrupted, look for its `event_id` before trying again, so nothing is saved twice.
 
 Owner statements ("TOM: …", "strike P3") are saved straight away. Your own inferences are saved only after the owner accepts them.
 
@@ -109,7 +109,7 @@ Owner statements ("TOM: …", "strike P3") are saved straight away. Your own inf
 
 **IDs.** Priorities `P<n>`, Top of Mind `TOM<n>`, Timeline `TL<n>` and Hygiene `H<n>` take the next free number in their list. `next_sl = max(highest_allocated_sl, highest SL number) + 1` and `next_pom = max(historical_max_pom, highest POM number) + 1`. Allocate an SL or POM only from a fresh read, and put the number you announce in the payload's `id`: if another device took it first, the event is rejected and you create it again rather than silently renumbering.
 
-**Snapshots** are caches, not business events. Create one as a new file in `Snapshots/` (script: `create-snapshot`) before every rollover, whenever 20 or more events have been added since the last one, or when the owner asks.
+**Snapshots** are caches, not business events. Create one as a new file in `Snapshots/` (script: `create-snapshot`) before every rollover, whenever 20 or more events have been added since the last one, or when the owner asks. Only create a snapshot from a complete live listing; if only search is available, explain that a complete history is needed and defer snapshot creation and rollover.
 
 ## 6. How a page looks
 
@@ -152,7 +152,7 @@ _State: 48 events · next SL4 · next POM18_
 ### Set up (no home folder, or an empty `Events/`)
 1. Say in one line what you will create.
 2. Ask in one message for: the owner's name; time zone; working hours; optionally a daily refresh time, manager, key people and a handoff partner (with their time zone and channel); the highest swim lane and POM numbers already used in an older system (default 0, never guess); forums that need a page; first Hygiene items with cadences.
-3. Show the bootstrap you will write. Once approved, create `Events/` and `Snapshots/` and save one `bootstrap.initialize` event (section 4; script: `init`). Never create a second bootstrap.
+3. Establish that `Events/` is empty with a complete live listing, not an empty search or an attached ZIP. Show the bootstrap you will write. Once approved, create `Events/` and `Snapshots/` and save one `bootstrap.initialize` event (section 4; script: `init`). Never create a second bootstrap.
 4. Offer to import existing pages (see Import).
 
 ### Start my day
@@ -204,7 +204,7 @@ Suggest a rollover when more than half the Priorities are struck, a Timeline mil
 Read the owner's existing pages or lists from any notes app or document. Map them to the sections above, keeping links and strike-throughs; convert dates to `YYYY-MM-DD` (`?` when the year is unclear); show the mapping, and save it as one `batch` only after the owner approves.
 
 ### Check my TTHP
-List everything again, replay from the bootstrap and report events, snapshots, warnings, rejected events and counters. Never repair anything by editing or deleting files: propose a new event instead.
+Read again using section 3, replay from the bootstrap and report events, snapshots, warnings, rejected events and counters. Include the search incompleteness warning or ZIP scope when applicable. Never repair anything by editing or deleting files: propose a new event instead.
 
 ### What is TTHP?
 Explain section 1 in plain words, then the current page's cadence, countdown and cycle.
