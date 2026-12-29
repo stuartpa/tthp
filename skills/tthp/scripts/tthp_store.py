@@ -11,7 +11,7 @@ Commands:
   replay           validate and replay every event; print a JSON summary
   create-event     prepare one new event, checked against the current state
   create-snapshot  prepare a snapshot of the current replayed state
-  render           print a Markdown view of a page, swim lane or POM
+  render           print a Markdown view of a page or of one numbered item
 """
 import argparse
 import copy
@@ -23,7 +23,8 @@ import re
 import sys
 import uuid
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 1  # state and snapshot files
+EVENT_SCHEMA_VERSION = 2  # new events; schema 1 events written by 2.x still replay
 CANONICAL = 'sort_keys=true,separators=(comma,colon),ensure_ascii=false'
 TARGET = 'tthp'
 MASTER_PAGE = 'TTHP'
@@ -34,10 +35,20 @@ STRIKABLE = ('priorities', 'top_of_mind', 'timeline')
 LISTS = ('priorities', 'top_of_mind', 'timeline', 'hygiene', 'swim_lanes', 'poms')
 GRADES = ('A', 'B', 'C', 'D', 'E', 'F', '?')
 LANE_STATUS = ('active', 'parked', 'done')
+READING_STATUS = ('queued', 'in progress', 'done', 'dropped')
+# operation family: (state list, ID prefix, statuses with the default first)
+COLLECTIONS = {
+    'memory': ('memories', 'MEM', ()),
+    'idea': ('ideas', 'IDEA', ('open', 'exploring', 'adopted', 'parked', 'dropped')),
+    'read': ('reads', 'READ', READING_STATUS),
+    'pod': ('pods', 'POD', READING_STATUS),
+}
+CLOSED_STATUS = ('adopted', 'done', 'dropped')
+SECTIONS = (('idea', 'Ideas'), ('read', 'Read'), ('pod', 'Listen/Watch'), ('memory', 'Memories'))
 PROTECTED = {'id', 'status', 'completed_on', 'archived_cycle'}
 DEFAULT_SETTINGS = {
     'time_zone': None, 'working_hours': None, 'daily_refresh': None,
-    'pom_timebox_minutes': 25, 'top_of_mind_limit': 7, 'manager': None, 'key_people': [],
+    'top_of_mind_limit': 7, 'manager': None, 'key_people': [],
     'handoff_partner': None, 'handoff_partner_time_zone': None, 'handoff_channel': None,
 }
 
@@ -141,6 +152,22 @@ def next_item_id(items, prefix):
     return prefix + str(max([0] + [n for n in numbers if n]) + 1)
 
 
+def next_collection_id(state, family):
+    """The next MEM, IDEA, READ or POD id; also checks the ids already in that list."""
+    key, prefix, _ = COLLECTIONS[family]
+    items = state.get(key, [])
+    if not isinstance(items, list) or not all(isinstance(x, dict) for x in items):
+        raise Rejected(f'{key} must be a list of objects')
+    matches = [re.fullmatch(prefix + r'([0-9]{4,})', str(item.get('id'))) for item in items]
+    if not all(matches):
+        raise Rejected(f'invalid {prefix} id')
+    numbers = [int(match.group(1)) for match in matches]
+    if len(numbers) != len(set(numbers)):
+        raise Rejected(f'duplicate {prefix} id')
+    floor = int(state.get(f'highest_allocated_{prefix.lower()}') or 0)
+    return f'{prefix}{max([0, floor] + numbers) + 1:04d}'
+
+
 def recount(state):
     state['next_sl'] = next_number(state['swim_lanes'], 'SL', state.get('highest_allocated_sl', 0))
     state['next_pom'] = next_number(state['poms'], 'POM', state.get('historical_max_pom', 0))
@@ -162,6 +189,8 @@ def check_state(state):
     for item in state['priorities'] + state['poms']:
         if item.get('swim_lane_id') and item['swim_lane_id'] not in lanes:
             raise Rejected(f"{item['id']} points to unknown swim lane {item['swim_lane_id']}")
+    for family in COLLECTIONS:
+        next_collection_id(state, family)
     applied = state.get('applied_event_ids')
     if not isinstance(applied, list) or len(applied) != len(set(applied)):
         raise Rejected('applied_event_ids must be a list without repeats')
@@ -233,6 +262,12 @@ def check_refs(state, item):
         page_entry(state, item['page'])
 
 
+def check_links(state, item):
+    check_refs(state, item)
+    for ident in item.get('swim_lane_ids') or []:
+        find(state, 'swim_lanes', ident)
+
+
 def need_changes(payload, forbidden):
     changes = payload.get('changes')
     if not isinstance(changes, dict) or not changes:
@@ -245,12 +280,68 @@ def need_changes(payload, forbidden):
 
 # ------------------------------------------------------------------ operations
 
+def apply_collection(state, family, action, payload, day):
+    """create, update and log for memories, ideas, reads and pods."""
+    key, _, statuses = COLLECTIONS[family]
+    items = state.setdefault(key, [])
+    if action == 'create':
+        ident = next_collection_id(state, family)
+        wanted = payload.get('id')
+        if wanted and wanted != ident:
+            raise Rejected(f'{wanted} is no longer the next free number (it is now {ident}); create it again')
+        item = {k: copy.deepcopy(v) for k, v in payload.items() if k not in ('id', 'superseded_by')}
+        item['id'] = ident
+        item['text'] = need_text(payload)
+        item.setdefault('created_on', day)
+        item.setdefault('links', [])
+        item.setdefault('log', [])
+        if statuses:
+            item.setdefault('status', statuses[0])
+            if item['status'] not in statuses:
+                raise Rejected(f"{family} status must be one of: {', '.join(statuses)}")
+        elif 'status' in item:
+            raise Rejected('a memory has no status; it can only be superseded by a newer memory')
+        if family in ('read', 'pod'):
+            item.setdefault('title', '?')
+        if family == 'memory' and item.get('supersedes'):
+            old = find(state, key, item['supersedes'])
+            if old.get('superseded_by'):
+                raise Rejected(f"{old['id']} is already superseded by {old['superseded_by']}")
+            old['superseded_by'] = ident
+        check_links(state, item)
+        items.append(item)
+    elif action == 'update':
+        item = find(state, key, payload.get('id'))
+        forbidden = {'id', 'supersedes', 'superseded_by'} | (set() if statuses else {'status'})
+        changes = need_changes(payload, forbidden)
+        if 'text' in changes:
+            changes['text'] = need_text(changes)
+        if 'status' in changes and changes['status'] not in statuses:
+            raise Rejected(f"{family} status must be one of: {', '.join(statuses)}")
+        item.update(changes)
+        check_links(state, item)
+    else:
+        item = find(state, key, payload.get('id'))
+        item.setdefault('log', []).append({'date': payload.get('date') or day, 'text': need_text(payload)})
+
+
 def apply_operation(state, op, payload, event, notes):
     if not isinstance(payload, dict):
         raise Rejected('payload must be an object')
     day = event['timestamp'][:10]
+    schema = event['schema_version']
+    family, _, action = str(op).partition('.')
 
-    if op in ADD_OPS:
+    if family == 'pom' and schema >= 2:
+        raise Rejected('POMs are retired in TTHP 3.0: save this as a memory instead '
+                       '(MEM, memory.create, with runbook true for a procedure)')
+
+    if family in COLLECTIONS and action in ('create', 'update', 'log'):
+        if schema < 2:
+            raise Rejected(f'{op} needs schema_version 2')
+        apply_collection(state, family, action, payload, day)
+
+    elif op in ADD_OPS:
         collection = ADD_OPS[op]
         item = copy.deepcopy(payload)
         item['text'] = need_text(payload)
@@ -462,8 +553,8 @@ def apply_event(state, event, notes):
 # ------------------------------------------------------------------ loading and replay
 
 def check_event(event):
-    if not isinstance(event, dict) or event.get('schema_version') != SCHEMA_VERSION:
-        raise Rejected('not a schema 1 event')
+    if not isinstance(event, dict) or event.get('schema_version') not in (SCHEMA_VERSION, EVENT_SCHEMA_VERSION):
+        raise Rejected('not a schema 1 or 2 event')
     try:
         uuid.UUID(str(event['event_id']))
         parse_utc(event['timestamp'])
@@ -601,10 +692,12 @@ def summary(state, info):
         'hygiene': len(state['hygiene']),
         'swim_lanes': len(state['swim_lanes']),
         'poms': len(state['poms']),
+        **{key: len(state.get(key, [])) for key, _, _ in COLLECTIONS.values()},
         'pages': [MASTER_PAGE] + [p.get('name') for p in state.get('pages', []) if p.get('name') != MASTER_PAGE],
         'cycle': state.get('cycle', 1),
         'next_sl': state['next_sl'],
-        'next_pom': state['next_pom'],
+        **{f'next_{prefix.lower()}': next_collection_id(state, family)
+           for family, (_, prefix, _) in COLLECTIONS.items()},
         'head_event_id': info['head_event_id'],
     }
 
@@ -613,25 +706,29 @@ def summary(state, info):
 
 def new_ids(before, after):
     created = []
-    for key in list(ITEM_PREFIX) + ['swim_lanes', 'poms']:
-        old = {item.get('id') for item in before[key]}
-        created += [item['id'] for item in after[key] if item.get('id') not in old]
+    for key in list(ITEM_PREFIX) + ['swim_lanes'] + [key for key, _, _ in COLLECTIONS.values()]:
+        old = {item.get('id') for item in before.get(key, [])}
+        created += [item['id'] for item in after.get(key, []) if item.get('id') not in old]
     return created
 
 
 def pin_numbers(state, operation, payload):
-    """Record the SL/POM numbers about to be announced, so a clash is rejected, not renumbered."""
+    """Record the numbers about to be announced, so a clash is rejected, not renumbered."""
     steps = payload.get('events', []) if operation == 'batch' else [{'operation': operation, 'payload': payload}]
-    next_sl, next_pom = state['next_sl'], state['next_pom']
+    next_sl = state['next_sl']
+    upcoming = {family: next_collection_id(state, family) for family in COLLECTIONS}
     for step in steps:
         if not isinstance(step, dict) or not isinstance(step.get('payload'), dict):
             continue
+        family, _, action = str(step.get('operation')).partition('.')
         if step.get('operation') == 'swim_lane.create':
             step['payload'].setdefault('id', f'SL{next_sl}')
             next_sl += 1
-        elif step.get('operation') == 'pom.create':
-            step['payload'].setdefault('id', f'POM{next_pom}')
-            next_pom += 1
+        elif family in COLLECTIONS and action == 'create':
+            ident = upcoming[family]
+            step['payload'].setdefault('id', ident)
+            prefix = COLLECTIONS[family][1]
+            upcoming[family] = f'{prefix}{int(ident[len(prefix):]) + 1:04d}'
 
 
 def create_event(root, operation, payload, output, event_id=None, timestamp=None):
@@ -649,7 +746,7 @@ def create_event(root, operation, payload, output, event_id=None, timestamp=None
     newest = parse_utc(info['head_timestamp'])
     if moment <= newest:  # keep history in causal order even if this clock is behind
         moment = newest + dt.timedelta(seconds=1)
-    event = {'schema_version': SCHEMA_VERSION, 'event_id': event_id, 'timestamp': format_utc(moment),
+    event = {'schema_version': EVENT_SCHEMA_VERSION, 'event_id': event_id, 'timestamp': format_utc(moment),
              'operation': operation, 'target': TARGET, 'payload': payload,
              'precondition': {'head_event_id': info['head_event_id']}}
     seal(event)
@@ -696,6 +793,10 @@ def init(root, config, output):
         item.setdefault('grade', '?')
         item.setdefault('last_checked', None)
         state['hygiene'].append(item)
+    for _, prefix, _ in COLLECTIONS.values():
+        floor = f'highest_allocated_{prefix.lower()}'
+        if config.get(floor):
+            state[floor] = int(config[floor])
     pages = []
     for entry in config.get('forums') or []:
         entry = dict(entry) if isinstance(entry, dict) else {'name': str(entry)}
@@ -708,7 +809,7 @@ def init(root, config, output):
         pages.append(entry)
     if pages:
         state['pages'] = pages
-    event = {'schema_version': SCHEMA_VERSION, 'event_id': str(uuid.uuid4()), 'timestamp': utc_now(),
+    event = {'schema_version': EVENT_SCHEMA_VERSION, 'event_id': str(uuid.uuid4()), 'timestamp': utc_now(),
              'operation': 'bootstrap.initialize', 'target': TARGET,
              'payload': {'state': state, 'provenance': {'source': 'tthp_store.py init'}}}
     seal(event)
@@ -777,7 +878,22 @@ def line_for(item, extra=()):
     return ' · '.join(parts)
 
 
-def render_page(state, info, page=MASTER_PAGE, today=None):
+def collection_line(item):
+    parts = [item['id']]
+    if 'title' in item:
+        parts[0] += f" {item['title'] or '?'} —"
+    parts[0] += f" {item.get('text', '?')}"
+    if item.get('status'):
+        parts.append(item['status'])
+    if item.get('runbook'):
+        parts.append('runbook: yes')
+    linked = (item.get('priority_ids') or []) + (item.get('swim_lane_ids') or [])
+    if linked:
+        parts.append(', '.join(linked))
+    return '- ' + ' — '.join(parts) + ''.join(f' · {link}' for link in links_of(item))
+
+
+def render_page(state, info, page=MASTER_PAGE, today=None, poms=False):
     today = today or local_today(state['settings'])
     meta = next((p for p in state.get('pages', []) if p.get('name') == page), None)
     if page != MASTER_PAGE and meta is None:
@@ -845,6 +961,11 @@ def render_page(state, info, page=MASTER_PAGE, today=None):
             out.append('- ' + ' — '.join(parts) + ''.join(f' · {link}' for link in links_of(lane)))
         if not state['swim_lanes']:
             out.append(f"- None yet. Next: SL{state['next_sl']}.")
+        for family, heading in SECTIONS:
+            out += ['', f'## {heading}']
+            shown = [collection_line(item) for item in state.get(COLLECTIONS[family][0], [])
+                     if item.get('status') not in CLOSED_STATUS and not item.get('superseded_by')]
+            out += shown or [f'- Nothing open. Next: {next_collection_id(state, family)}.']
     out += ['', '## Notes']
     since = max([r.get('date', '') for r in state.get('rollovers', []) if r.get('page') == page] or [''])
     dated = {}
@@ -860,12 +981,18 @@ def render_page(state, info, page=MASTER_PAGE, today=None):
     for day in sorted(dated, reverse=True):
         out.append(f'### {day_label(day) if day != "undated" else "Earlier"}')
         out += [f'- {text}' for text in dated[day]]
+    if poms:
+        out += ['', '## Legacy POMs']
+        out += [f"- {p['id']} {p.get('title', '?')} — started {p.get('started_on', '?')}"
+                + ''.join(f' · {link}' for link in links_of(p))
+                for p in state['poms'] if page == MASTER_PAGE] or ['- None.']
     out += ['', footer(state, info)]
     return '\n'.join(out) + '\n'
 
 
 def footer(state, info):
-    bits = [f"State: {len(info['events'])} events", f"next SL{state['next_sl']}", f"next POM{state['next_pom']}"]
+    bits = [f"State: {len(info['events'])} events", f"next SL{state['next_sl']}"]
+    bits += [f'next {next_collection_id(state, family)}' for family in COLLECTIONS]
     if info['warnings']:
         bits.append(f"⚠️ {len(info['warnings'])} warning(s)")
     if state.get('rejected_events'):
@@ -874,18 +1001,21 @@ def footer(state, info):
 
 
 def render_item(state, info, ident):
-    collection = 'swim_lanes' if ident.startswith('SL') else 'poms' if ident.startswith('POM') else None
+    prefixes = {'SL': 'swim_lanes', 'POM': 'poms', **{prefix: key for key, prefix, _ in COLLECTIONS.values()}}
+    collection = next((key for prefix, key in prefixes.items() if ident.startswith(prefix)), None)
     if not collection:
-        raise StoreError('item views are for SL<n> or POM<n>')
+        raise StoreError(f"item views are for {', '.join(prefixes)} ids")
     try:
         item = find(state, collection, ident)
     except Rejected as exc:
         raise StoreError(str(exc)) from None
-    label = item.get('name') if collection == 'swim_lanes' else item.get('title')
-    out = [f'# {ident} {label or "?"}', '']
-    skip = {'id', 'name', 'title', 'log', 'links'}
+    label_key = {'swim_lanes': 'name', 'poms': 'title'}.get(collection, 'text')
+    out = [f'# {ident} {item.get(label_key) or "?"}', '']
+    skip = {'id', label_key, 'log', 'links'}
     for key, value in item.items():
         if key not in skip and value not in (None, '', []):
+            if key == 'runbook' and isinstance(value, bool):
+                value = 'yes' if value else 'no'
             out.append(f"- **{key.replace('_', ' ')}:** {value}")
     if collection == 'swim_lanes':
         linked = [p['id'] for p in state['priorities'] if p.get('swim_lane_id') == ident]
@@ -928,7 +1058,8 @@ def main(argv=None):
     cmd = commands.add_parser('render', help='print a Markdown view')
     cmd.add_argument('--root', required=True)
     cmd.add_argument('--page', default=MASTER_PAGE, help="'TTHP' or 'TTHP <forum>'")
-    cmd.add_argument('--item', help='SL<n> or POM<n> for a swim lane or POM view')
+    cmd.add_argument('--item', help='SL<n>, MEM<nnnn>, IDEA<nnnn>, READ<nnnn>, POD<nnnn> or a legacy POM<n>')
+    cmd.add_argument('--poms', action='store_true', help='also list legacy POMs (hidden by default)')
     cmd.add_argument('--today', help='YYYY-MM-DD; defaults to today in the configured time zone')
     args = parser.parse_args(argv)
     root = pathlib.Path(args.root)
@@ -951,7 +1082,7 @@ def main(argv=None):
             if args.item:
                 sys.stdout.write(render_item(state, info, args.item))
             else:
-                sys.stdout.write(render_page(state, info, args.page, today))
+                sys.stdout.write(render_page(state, info, args.page, today, args.poms))
             return 0
     except (StoreError, OSError, ValueError) as exc:
         print(f'ERROR: {exc}', file=sys.stderr)
