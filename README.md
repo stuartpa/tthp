@@ -1,6 +1,6 @@
 # TTHP
 
-**Top of Mind, Timeline, Hygiene → Priorities.** A Microsoft 365 Copilot skill for running a job: capture what is on your mind, dated commitments and recurring upkeep, turn them into one owner-ordered priority list, and track numbered swim lanes and POM timeboxes. Every change is saved as a new append-only file in a folder you own; nothing is overwritten.
+**Top of Mind, Timeline, Hygiene → Priorities.** A Microsoft 365 Copilot skill for running a job: capture what is on your mind, dated commitments and recurring upkeep, turn them into one owner-ordered priority list, and track numbered swim lanes, memories, ideas, reading and things to listen to or watch. Every change is saved as a new append-only file in a folder you own; nothing is overwritten.
 
 Built and released by [copilot-plugins-factory](https://github.com/stuartpa/copilot-plugins-factory).
 
@@ -16,7 +16,7 @@ Your TTHP data lives in your own folder (Events/ and Snapshots/) and is not part
 
 ## Use
 
-Say **show my TTHP**, **start my day**, **TOM: …**, **strike P3**, **new swim lane …**, **new POM …**, **what's stinking?**, **close my day** or **roll over**. See [SKILL.md](skills/tthp/SKILL.md) for every routine and [EVENTS.md](skills/tthp/references/EVENTS.md) for the storage format.
+Say **TTHP help** or **what can I say?** to see the full command vocabulary. Capture items with **TOM: …**, **TL: date | text**, **HY: … | cadence**, **P: …**, **SL: …**, **MEM: …**, **IDEA: …**, **READ: note URL** or **POD: note URL**. See [SKILL.md](skills/tthp/SKILL.md) and the [machine-readable vocabulary](skills/tthp/references/vocabulary.json).
 
 ## Develop
 

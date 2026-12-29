@@ -1,5 +1,20 @@
 # Changelog
 
+## 3.1.0 - 2026-12-29
+
+- Add a machine-readable command vocabulary as the source for capture-prefix parsing, read-only help and the generated vocabulary section in SKILL.md.
+- Add `TTHP help`, `TTHP ?`, `what can I say?` and prefix-specific help; support `TOM:`, `TL:`, `HY:`, `P:`, `SL:`, `MEM:`, `IDEA:`, `READ:` and `POD:` captures. Commas remain part of item text.
+- List retired POM phrases with a MEM redirect; parsing and help do not write events.
+
+## 3.0.0 - 2026-12-29
+
+- New numbered collections: Memory (`MEM0001`), Idea (`IDEA0001`), Read (`READ0001`) and Listen/Watch (`POD0001`), each with create, update and log operations, a dated log and optional linked priorities and swim lanes.
+- A memory is a proposal until the owner accepts it, may be a runbook, and is only ever replaced by a newer memory that supersedes it.
+- POMs are retired: new `pom.*` events are rejected with a pointer to MEM. Existing POMs replay unchanged, are hidden from the live page and can be shown on request.
+- Event schema 2: 3.0.0 writes `schema_version` 2 and still replays schema 1 histories unchanged. The bump lets replay tell 2.x POM history from new POM events, and makes 2.x skip (with a warning) events it cannot apply. State and snapshot files stay at schema 1. Upgrade every device together.
+- The live page adds Ideas, Read, Listen/Watch and Memories before Notes; the footer reports the next SL, MEM, IDEA, READ and POD numbers instead of the next POM.
+- `pom_timebox_minutes` is no longer a default setting; existing values are tolerated.
+
 ## 2.0.1 - 2026-12-28
 
 - Support search-only replay with an incompleteness warning, and read-only checks from an attached ZIP.

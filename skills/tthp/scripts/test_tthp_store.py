@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Self-test for tthp_store.py. Run: python3 scripts/test_tthp_store.py"""
 import datetime as dt
+import contextlib
+import io
 import json
 import pathlib
 import sys
@@ -29,9 +31,9 @@ class StoreTests(unittest.TestCase):
         return store.create_event(self.root, operation, payload, self.root / 'Events',
                                   timestamp=store.format_utc(self.clock))
 
-    def manual(self, name, operation, payload, minutes, event_id):
+    def manual(self, name, operation, payload, minutes, event_id, schema=1):
         moment = self.clock + dt.timedelta(minutes=minutes)
-        event = {'schema_version': 1, 'event_id': event_id, 'timestamp': store.format_utc(moment),
+        event = {'schema_version': schema, 'event_id': event_id, 'timestamp': store.format_utc(moment),
                  'operation': operation, 'target': 'tthp', 'payload': payload}
         (self.root / 'Events' / name).write_text(json.dumps(event), encoding='utf-8')
         return event
@@ -59,17 +61,175 @@ class StoreTests(unittest.TestCase):
         self.assertEqual(state['priorities'][1]['status'], 'done')
 
     def test_numbers_are_pinned_and_clashes_rejected(self):
-        result = self.event('pom.create', {'title': 'Investigate slow build'})
-        self.assertEqual(result['new_ids'], ['POM42'])
-        self.event('swim_lane.create', {'title': 'Data migration'})
+        self.assertEqual(self.event('swim_lane.create', {'title': 'Data migration'})['new_ids'], ['SL3'])
         state, _ = store.replay(self.root)
-        self.assertEqual((state['next_sl'], state['next_pom']), (4, 43))
-        # a second device announced POM42 too: the late event is rejected, never renumbered
-        self.manual('other-device.json', 'pom.create', {'title': 'Other device', 'id': 'POM42'}, 30,
+        self.assertEqual(state['next_sl'], 4)
+        # a second device announced SL3 too: the late event is rejected, never renumbered
+        self.manual('other-device.json', 'swim_lane.create', {'title': 'Other device', 'id': 'SL3'}, 30,
                     '00000000-0000-4000-8000-000000000042')
         state, _ = store.replay(self.root)
-        self.assertEqual([p['id'] for p in state['poms']], ['POM42'])
+        self.assertEqual([lane['id'] for lane in state['swim_lanes']], ['SL3'])
         self.assertIn('no longer the next free number', state['rejected_events'][0]['reason'])
+
+    def test_collections_allocate_four_digit_ids_and_reject_clashes(self):
+        for number, (family, (key, prefix, _)) in enumerate(store.COLLECTIONS.items(), 1):
+            with self.subTest(prefix):
+                first = self.event(f'{family}.create', {'text': 'First'})
+                self.assertEqual(first['new_ids'], [f'{prefix}0001'])
+                self.assertEqual(self.event(f'{family}.create', {'text': 'Second'})['new_ids'], [f'{prefix}0002'])
+                with self.assertRaises(store.StoreError):
+                    self.event(f'{family}.create', {'text': 'Stale', 'id': f'{prefix}0001'})
+                self.manual(f'{family}.json', f'{family}.create', {'text': 'Other device', 'id': f'{prefix}0002'}, 1,
+                            f'00000000-0000-4000-8000-00000000010{number}', schema=2)
+                self.clock += dt.timedelta(minutes=2)
+                state, info = store.replay(self.root)
+                self.assertEqual([item['id'] for item in state[key]], [f'{prefix}0001', f'{prefix}0002'])
+                self.assertIn('no longer the next free number', state['rejected_events'][-1]['reason'])
+                self.assertEqual(store.summary(state, info)[f'next_{prefix.lower()}'], f'{prefix}0003')
+        result = self.event('batch', {'events': [{'operation': 'idea.create', 'payload': {'text': 'A'}},
+                                                 {'operation': 'idea.create', 'payload': {'text': 'B'}}]})
+        self.assertEqual(result['new_ids'], ['IDEA0003', 'IDEA0004'])
+
+    def test_collection_update_log_status_and_links(self):
+        self.event('priority.add', {'text': 'Ship it'})
+        self.event('read.create', {'text': 'this paper', 'links': ['https://example.com/p'], 'priority_ids': ['P1']})
+        self.event('read.update', {'id': 'READ0001', 'changes': {'status': 'in progress'}})
+        self.event('read.log', {'id': 'READ0001', 'text': 'Halfway', 'date': '2030-01-08'})
+        self.event('read.log', {'id': 'READ0001', 'text': 'Started', 'date': '2030-01-07'})
+        for payload in ({'id': 'READ0001', 'changes': {'status': 'open'}},
+                        {'id': 'READ0001', 'changes': {'swim_lane_ids': ['SL99']}}):
+            with self.assertRaises(store.StoreError):
+                self.event('read.update', payload)
+        state, info = store.replay(self.root)
+        item = state['reads'][0]
+        self.assertEqual((item['title'], item['status'], item['created_on']), ('?', 'in progress', '2030-01-07'))
+        view = store.render_item(state, info, 'READ0001')
+        self.assertLess(view.index('Halfway'), view.index('Started'))
+        self.event('read.update', {'id': 'READ0001', 'changes': {'status': 'done'}})
+        state, info = store.replay(self.root)
+        self.assertNotIn('this paper', store.render_page(state, info, today=self.clock.date()))
+
+    def test_memory_superseding(self):
+        self.event('memory.create', {'text': 'Old procedure', 'runbook': True})
+        with self.assertRaises(store.StoreError):
+            self.event('memory.create', {'text': 'With status', 'status': 'open'})
+        with self.assertRaises(store.StoreError):
+            self.event('memory.update', {'id': 'MEM0001', 'changes': {'superseded_by': 'MEM0009'}})
+        self.event('memory.create', {'text': 'New procedure', 'supersedes': 'MEM0001'})
+        with self.assertRaises(store.StoreError):
+            self.event('memory.create', {'text': 'Too late', 'supersedes': 'MEM0001'})
+        state, info = store.replay(self.root)
+        self.assertEqual(state['memories'][0]['superseded_by'], 'MEM0002')
+        view = store.render_page(state, info, today=self.clock.date())
+        self.assertNotIn('Old procedure', view)
+        self.assertIn('MEM0002 New procedure', view)
+
+    def test_replay_of_2x_history_with_poms(self):
+        self.manual('a.json', 'pom.create', {'title': 'Old work', 'id': 'POM42'}, 1,
+                    '00000000-0000-4000-8000-000000000001')
+        self.manual('b.json', 'pom.log', {'id': 'POM42', 'text': 'Done'}, 2, '00000000-0000-4000-8000-000000000002')
+        self.manual('c.json', 'pom.update', {'id': 'POM42', 'changes': {'outcome': 'Fixed'}}, 3,
+                    '00000000-0000-4000-8000-000000000003')
+        state, info = store.replay(self.root)
+        self.assertNotIn('rejected_events', state)
+        self.assertEqual(info['warnings'], [])
+        self.assertEqual((state['poms'][0]['outcome'], state['next_pom']), ('Fixed', 43))
+        for key, _, _ in store.COLLECTIONS.values():
+            self.assertNotIn(key, state)  # so snapshots written by 2.x still match
+        self.assertNotIn('Old work', store.render_page(state, info, today=self.clock.date()))
+        self.assertIn('Old work', store.render_page(state, info, today=self.clock.date(), poms=True))
+        self.assertIn('Old work', store.render_item(state, info, 'POM42'))
+
+    def test_new_pom_events_are_rejected(self):
+        for operation in ('pom.create', 'pom.update', 'pom.log'):
+            with self.assertRaisesRegex(store.StoreError, 'MEM'):
+                self.event(operation, {'title': 'New', 'id': 'POM42', 'text': 'x'})
+        self.manual('new.json', 'pom.create', {'title': 'By hand'}, 1, '00000000-0000-4000-8000-000000000001',
+                    schema=2)
+        state, _ = store.replay(self.root)
+        self.assertEqual(state['poms'], [])
+        self.assertIn('retired', state['rejected_events'][0]['reason'])
+        self.assertNotIn('pom_timebox_minutes', state['settings'])
+
+    def test_vocabulary_matches_prefix_handlers_and_skill(self):
+        data = store.vocabulary()
+        prefix_fields = {'prefix', 'group', 'target', 'id_format', 'operation', 'syntax', 'example', 'status'}
+        command_fields = {'phrase', 'group', 'target', 'id_format', 'syntax', 'example', 'status'}
+        self.assertTrue(all(prefix_fields <= entry.keys() for entry in data['prefixes']))
+        self.assertTrue(all(command_fields <= entry.keys() for entry in data['commands']))
+        supported = {entry['prefix'][:-1]: entry['operation'] for entry in data['prefixes']
+                     if entry['status'] == 'supported'}
+        self.assertEqual(supported, store.PREFIX_HANDLERS)
+        skill = (pathlib.Path(__file__).resolve().parents[1] / 'SKILL.md').read_text(encoding='utf-8')
+        block = skill.split('<!-- BEGIN GENERATED VOCABULARY -->', 1)[1].split(
+            '<!-- END GENERATED VOCABULARY -->', 1)[0].strip()
+        self.assertEqual(block, store.render_vocabulary_section().split(
+            '<!-- BEGIN GENERATED VOCABULARY -->', 1)[1].split(
+                '<!-- END GENERATED VOCABULARY -->', 1)[0].strip())
+        self.assertEqual({entry['prefix'] for entry in data['prefixes'] if entry['status'] == 'retired'},
+                         {'POM:'})
+
+    def test_every_capture_prefix_parses(self):
+        cases = {
+            'TOM: Budget, hiring, and reviews': ('tom.add', {'text': 'Budget, hiring, and reviews'}),
+            'TL: 2030-01-19 | Release review, if ready': (
+                'timeline.add', {'date': '2030-01-19', 'text': 'Release review, if ready'}),
+            'HY: Inbox triage, weekly review': ('hygiene.add', {'text': 'Inbox triage, weekly review'}),
+            'HY: Inbox triage | weekly': (
+                'hygiene.add', {'text': 'Inbox triage', 'cadence': 'weekly'}),
+            'P: Finish design, then send it': ('priority.add', {'text': 'Finish design, then send it'}),
+            'SL: Data migration, phase 2': ('swim_lane.create', {'title': 'Data migration, phase 2'}),
+            'MEM: Session summary, decision and follow-up': (
+                'memory.create', {'text': 'Session summary, decision and follow-up'}),
+            'IDEA: Abstract Factory for Azure Databases, with provider adapters': (
+                'idea.create', {'text': 'Abstract Factory for Azure Databases, with provider adapters'}),
+            'READ: this paper https://example.com/paper?q=one,two': (
+                'read.create', {'text': 'this paper', 'title': '?', 'links': ['https://example.com/paper?q=one,two']}),
+            'POD: watch this podcast https://example.com/episode': (
+                'pod.create', {'text': 'watch this podcast', 'title': '?', 'links': ['https://example.com/episode']}),
+        }
+        for utterance, expected in cases.items():
+            with self.subTest(utterance=utterance):
+                result = store.parse_prefix(utterance)
+                self.assertEqual((result['operation'], result['payload']), expected)
+
+    def test_help_and_parse_are_read_only_and_pom_redirects(self):
+        events_before = sorted(path.name for path in (self.root / 'Events').glob('*.json'))
+        all_help = io.StringIO()
+        with contextlib.redirect_stdout(all_help):
+            self.assertEqual(store.main(['help']), 0)
+        self.assertIn('TOM:', all_help.getvalue())
+        self.assertIn('TL:', all_help.getvalue())
+        self.assertIn('HY:', all_help.getvalue())
+        self.assertIn('P:', all_help.getvalue())
+        self.assertIn('POM:', all_help.getvalue())
+        self.assertIn('retired', all_help.getvalue())
+        self.assertEqual(store.parse_command('TTHP ?')['status'], 'help')
+        self.assertEqual(store.parse_command('what can I say?')['status'], 'help')
+        self.assertIn('READ: <title or note> <URL>', store.parse_command('TTHP help READ')['text'])
+        for alias in ('?', 'what-can-i-say'):
+            with contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(store.main([alias]), 0)
+        detail = store.render_help('READ')
+        self.assertIn('READ0001', detail)
+        self.assertIn('READ: <title or note> <URL>', detail)
+        self.assertEqual(store.parse_command('POM: old work')['status'], 'retired')
+        for utterance in ('new POM Investigate', 'log POM42: done'):
+            with self.subTest(utterance=utterance):
+                result = store.parse_command(utterance)
+                self.assertEqual(result['status'], 'retired')
+                self.assertIn('MEM:', result['message'])
+        parsed = io.StringIO()
+        with contextlib.redirect_stdout(parsed):
+            self.assertEqual(store.main(['parse', '--text', 'TOM: no event']), 0)
+        self.assertEqual(json.loads(parsed.getvalue())['payload']['text'], 'no event')
+        self.assertEqual(sorted(path.name for path in (self.root / 'Events').glob('*.json')), events_before)
+
+    def test_invalid_prefix_syntax_is_rejected(self):
+        for utterance in ('TL: missing separator', 'HY: | weekly', 'READ: no url', 'POM: retired'):
+            with self.subTest(utterance=utterance):
+                with self.assertRaises(store.StoreError):
+                    store.parse_prefix(utterance)
 
     def test_unsealed_manual_event_is_accepted(self):
         self.manual('manual.json', 'tom.add', {'text': 'Written by hand'}, 5, '00000000-0000-4000-8000-000000000001')
@@ -113,9 +273,9 @@ class StoreTests(unittest.TestCase):
         state, _ = store.replay(self.root)
         self.assertEqual(state['top_of_mind'], [])
         self.assertIn('step 2', state['rejected_events'][0]['reason'])
-        result = self.event('batch', {'events': [good, {'operation': 'pom.create', 'payload': {'title': 'A'}},
-                                                 {'operation': 'pom.create', 'payload': {'title': 'B'}}]})
-        self.assertEqual(result['new_ids'], ['TOM1', 'POM42', 'POM43'])
+        result = self.event('batch', {'events': [good, {'operation': 'swim_lane.create', 'payload': {'title': 'A'}},
+                                                 {'operation': 'swim_lane.create', 'payload': {'title': 'B'}}]})
+        self.assertEqual(result['new_ids'], ['TOM1', 'SL3', 'SL4'])
 
     def test_hygiene_is_never_struck_but_graded(self):
         with self.assertRaises(store.StoreError):
@@ -174,10 +334,12 @@ class StoreTests(unittest.TestCase):
         state, info = store.replay(self.root)
         view = store.render_page(state, info, today=dt.date(2030, 1, 7))
         order = [view.index(h) for h in ('## Priorities', '## Top of Mind', '## Timeline', '## Hygiene',
-                                         '## Swim Lanes', '## Notes')]
+                                         '## Swim Lanes', '## Ideas', '## Read', '## Listen/Watch',
+                                         '## Memories', '## Notes')]
         self.assertEqual(order, sorted(order))
         self.assertIn('T-12', view)
-        self.assertIn('next POM42', view)
+        self.assertIn('next SL3 · next MEM0001 · next IDEA0001 · next READ0001 · next POD0001', view)
+        self.assertNotIn('next POM', view)
 
     def test_no_bootstrap_is_fatal_and_files_never_overwritten(self):
         empty = pathlib.Path(self.tmp.name) / 'empty'

@@ -1,0 +1,40 @@
+{
+  "prefixes": [
+    {"prefix":"TOM:","group":"Top of Mind","target":"top_of_mind","id_format":"TOM<n>","operation":"tom.add","syntax":"TOM: <text>","example":"TOM: Budget needs review","status":"supported"},
+    {"prefix":"TL:","group":"Timeline","target":"timeline","id_format":"TL<n>","operation":"timeline.add","syntax":"TL: <date> | <text>","example":"TL: 2027-01-16 | Release review","status":"supported"},
+    {"prefix":"HY:","group":"Hygiene","target":"hygiene","id_format":"H<n>","operation":"hygiene.add","syntax":"HY: <text> | <cadence> (cadence optional)","example":"HY: Inbox triage | weekly","status":"supported"},
+    {"prefix":"P:","group":"Priorities","target":"priorities","id_format":"P<n>","operation":"priority.add","syntax":"P: <text>","example":"P: Finish the design review","status":"supported"},
+    {"prefix":"SL:","group":"Swim Lanes","target":"swim_lanes","id_format":"SL<n>","operation":"swim_lane.create","syntax":"SL: <title>","example":"SL: Data migration","status":"supported"},
+    {"prefix":"MEM:","group":"Memory","target":"memories","id_format":"MEM0001","operation":"memory.create","syntax":"MEM: <text>","example":"MEM: Save the above session as a memory","status":"supported"},
+    {"prefix":"IDEA:","group":"Ideas","target":"ideas","id_format":"IDEA0001","operation":"idea.create","syntax":"IDEA: <text>","example":"IDEA: We should have an Abstract Factory for Azure Databases","status":"supported"},
+    {"prefix":"READ:","group":"Read","target":"reads","id_format":"READ0001","operation":"read.create","syntax":"READ: <title or note> <URL>","example":"READ: this paper https://example.com/paper","status":"supported"},
+    {"prefix":"POD:","group":"Listen/Watch","target":"pods","id_format":"POD0001","operation":"pod.create","syntax":"POD: <title or note> <URL>","example":"POD: watch this podcast https://example.com/episode","status":"supported"},
+    {"prefix":"POM:","group":"Retired","target":"memories","id_format":"none","operation":null,"syntax":"Retired; use MEM: <text>","example":"MEM: Save the procedure as a memory","status":"retired"}
+  ],
+  "commands": [
+    {"phrase":"TTHP help; TTHP ?; what can I say?","group":"Help","target":"all collections","id_format":"none","syntax":"TTHP help [<PREFIX>]","example":"TTHP help READ","status":"supported"},
+    {"phrase":"show my TTHP; check my TTHP","group":"General","target":"TTHP page","id_format":"none","syntax":"show my TTHP | check my TTHP","example":"Show my TTHP","status":"supported"},
+    {"phrase":"start my day","group":"General","target":"daily review","id_format":"none","syntax":"start my day","example":"Start my day","status":"supported"},
+    {"phrase":"close my day","group":"General","target":"daily review","id_format":"none","syntax":"close my day","example":"Close my day","status":"supported"},
+    {"phrase":"show my week; report","group":"General","target":"weekly roll-up","id_format":"none","syntax":"show my week | report","example":"Show my week","status":"supported"},
+    {"phrase":"add to top of mind","group":"Top of Mind","target":"top_of_mind","id_format":"TOM<n>","syntax":"add <text> to top of mind","example":"Add Budget needs review to top of mind","status":"supported"},
+    {"phrase":"add to timeline","group":"Timeline","target":"timeline","id_format":"TL<n>","syntax":"add <text> to timeline on <date>","example":"Add Release review to timeline on 2027-01-16","status":"supported"},
+    {"phrase":"add to hygiene","group":"Hygiene","target":"hygiene","id_format":"H<n>","syntax":"add <text> to hygiene, <cadence>","example":"Add Inbox triage to hygiene, weekly","status":"supported"},
+    {"phrase":"what's stinking?","group":"Hygiene","target":"hygiene","id_format":"none","syntax":"what's stinking?","example":"What's stinking?","status":"supported"},
+    {"phrase":"add priority","group":"Priorities","target":"priorities","id_format":"P<n>","syntax":"add priority <text>","example":"Add priority Finish the design review","status":"supported"},
+    {"phrase":"strike; done","group":"Priorities","target":"priorities, Top of Mind or Timeline","id_format":"existing item ID","syntax":"strike <ID> | done <ID>","example":"Strike P3","status":"supported"},
+    {"phrase":"move; reorder","group":"Priorities","target":"priorities","id_format":"existing item IDs","syntax":"move <ID> to the top | reorder priorities <IDs>","example":"Move P5 to the top","status":"supported"},
+    {"phrase":"block; waiting; at risk","group":"Priorities","target":"priorities, Top of Mind or Timeline","id_format":"existing item ID","syntax":"block <ID> on <person> | waiting on <person> for <ID> | <ID> is at risk","example":"Block P3 on Alex","status":"supported"},
+    {"phrase":"new swim lane","group":"Swim Lanes","target":"swim_lanes","id_format":"SL<n>","syntax":"new swim lane <title>","example":"New swim lane Data migration","status":"supported"},
+    {"phrase":"log SL","group":"Swim Lanes","target":"swim_lanes","id_format":"existing SL<n>","syntax":"log SL<n>: <text>","example":"Log SL3: staging rehearsal complete","status":"supported"},
+    {"phrase":"log MEM; log IDEA; log READ; log POD","group":"Collections","target":"Memory, Idea, Read or Listen/Watch","id_format":"existing collection ID","syntax":"log <MEM|IDEA|READ|POD><nnnn>: <text>","example":"Log IDEA0001: compare database options","status":"supported"},
+    {"phrase":"update collection status","group":"Collections","target":"Idea, Read or Listen/Watch","id_format":"existing collection ID","syntax":"<IDEA|READ|POD><nnnn> is <valid status>","example":"IDEA0001 is exploring","status":"supported"},
+    {"phrase":"note; decided","group":"Notes","target":"notes","id_format":"none","syntax":"note: <text> | decided: <text>","example":"Decided: ship behind a feature flag","status":"supported"},
+    {"phrase":"grade","group":"Hygiene","target":"hygiene","id_format":"existing H<n>","syntax":"grade <item or ID> <A-F or ?>","example":"Grade Inbox triage B","status":"supported"},
+    {"phrase":"roll over","group":"Cycles","target":"page cycle","id_format":"none","syntax":"roll over [<page>]","example":"Roll over TTHP","status":"supported"},
+    {"phrase":"prep my forum","group":"Forums","target":"forum page","id_format":"none","syntax":"prep my <forum>","example":"Prep my weekly sync","status":"supported"},
+    {"phrase":"set up; import","group":"Setup","target":"TTHP home","id_format":"none","syntax":"set up TTHP | import <source>","example":"Set up TTHP","status":"supported"},
+    {"phrase":"new POM","group":"Retired","target":"Memory","id_format":"none","syntax":"Retired; use MEM: <text>","example":"MEM: Save the procedure as a memory","status":"retired"},
+    {"phrase":"log POM","group":"Retired","target":"Memory","id_format":"none","syntax":"Retired; log the procedure in its MEM item","example":"Log MEM0001: procedure updated","status":"retired"}
+  ]
+}

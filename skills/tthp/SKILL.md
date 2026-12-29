@@ -1,13 +1,13 @@
 ---
 name: tthp
-description: TTHP (Top of Mind, Timeline, Hygiene into Priorities) is a lightweight personal operating system for running a job. Capture what is on your mind, dated commitments and recurring upkeep, turn them into one owner-ordered priority list, and track numbered swim lanes and POM timeboxes. Use for 'TTHP', 'show my TTHP', 'start my day', 'close my day', 'TOM', top of mind, timeline, hygiene, priorities, strike or done, new swim lane, new POM, forum or 1:1 prep, what's stinking, weekly report, rollover, or setting up, importing or checking TTHP data. Every change is saved as a new append-only file in a folder the user owns, and nothing is overwritten.
+description: TTHP (Top of Mind, Timeline, Hygiene into Priorities) is a lightweight personal operating system for running a job. Capture what is on your mind, dated commitments and recurring upkeep, turn them into one owner-ordered priority list, and track numbered swim lanes, memories, ideas, reading and podcasts or videos. Use for 'TTHP', 'show my TTHP', 'start my day', 'close my day', 'TOM', top of mind, timeline, hygiene, priorities, strike or done, new swim lane, 'MEM:', 'IDEA:', 'READ:', 'POD:', forum or 1:1 prep, what's stinking, weekly report, rollover, or setting up, importing or checking TTHP data. Every change is saved as a new append-only file in a folder the user owns, and nothing is overwritten.
 ---
 
 # TTHP
 
-**Top of Mind, Timeline, Hygiene → Priorities** · event schema 1
+**Top of Mind, Timeline, Hygiene → Priorities** · event schema 2
 
-Plugin version: 2.0.1
+Plugin version: 3.1.0
 
 TTHP is a durable, low-ceremony way to run a job. There is one living page for everything the owner is accountable for, plus one page per recurring forum (a 1:1, a team sync, a project review). Three input sections feed one ordered list of Priorities. Finished work is struck through, never deleted, and every change is kept as history.
 
@@ -32,16 +32,23 @@ The owner reads TTHP every working day, often on a phone. Keep replies short and
 
 Companion structures:
 - **Swim Lanes (`SL1`, `SL2` …):** parallel workstreams led by a person or an agent, each with a goal, a status (`active`, `parked`, `done`), a next action, links and a dated log.
-- **POMs (`POM1`, `POM2` …):** numbered, timeboxed records of non-routine work (25 minutes by default) with a log, an outcome and evidence links. A POM that captures a repeatable procedure is marked as a runbook and linked each time it is reused.
+- **Memories (`MEM0001` …):** summaries worth keeping, such as what a session established. No status; a newer memory can supersede an older one. A repeatable procedure is flagged `runbook: yes`.
+- **Ideas (`IDEA0001` …):** `open`, `exploring`, `adopted`, `parked` or `dropped`.
+- **Read (`READ0001` …):** things to read: `queued`, `in progress`, `done` or `dropped`.
+- **Listen/Watch (`POD0001` …):** podcasts and short video clips, with the same statuses as Read.
+
+Each of these four holds the owner's own wording, a created date, links, optional linked priorities and swim lanes, and a dated log (newest first). READ and POD store the URL and the owner's note, never the content; record a title only if you have verified it, otherwise `?`.
 - **Forums:** extra pages named `TTHP <forum>` for a recurring meeting or relationship, each with its own sections, cadence and cycle.
 - **Cycles:** a page runs in cycles. A rollover closes a cycle: struck items leave the live page but stay in history.
 
-SL and POM numbers are global: they only go up and are never reused.
+SL, MEM, IDEA, READ and POD numbers are global per collection: they only go up and are never reused. MEM, IDEA, READ and POD have four digits (`IDEA0001`); SL is not padded (`SL8`).
+
+**POMs are retired.** Never create or log a POM; suggest a memory (MEM) instead. POMs from 2.x stay in history, are hidden from the live page and are shown only when the owner asks (script: `render --poms`, or `render --item POM<n>`).
 
 **Invariants (never break these):**
 1. **Strike, never delete.** Done or abandoned items show as `~~item~~ ✓ YYYY-MM-DD` until the next rollover and stay in history for good.
 2. **Append, never overwrite.** Every change is a new file. Never edit, rename, move or delete a file in the TTHP home folder.
-3. **The owner decides.** Anything you infer is a proposal until the owner accepts it; anything the owner states directly is applied at once.
+3. **The owner decides.** Anything you infer is a proposal until the owner accepts it; anything the owner states directly is applied at once. A memory summary you draft is inferred: show it, and save it only after the owner accepts.
 4. **Never invent.** Dates, owners, sources, grades, completion and numbers come from the owner or a cited source; otherwise write `?`.
 5. **Links, not copies.** Link to documents, tickets, pull requests, recordings and dashboards rather than copying their content.
 6. **Saved means verified.** Say "Saved" only after reading the new file back (section 4).
@@ -83,7 +90,7 @@ Do this at the start of every TTHP conversation and again just before every writ
 Every accepted change becomes one new event file in `Events/`.
 1. Read the state (section 3) so you write against the latest history.
 2. Build the event (section 5): one operation, or one `batch` when the owner accepts several changes together.
-3. **If you can run Python**, prepare the file with `python3 scripts/tthp_store.py create-event --root <copy> --operation <op> --payload <payload.json> --output <copy>/Events`. It sets the ID and timestamp, pins any new SL or POM number, adds a SHA-256 integrity block and refuses a change that would be rejected. **Otherwise** write the JSON yourself and leave out `integrity`; never make up a digest.
+3. **If you can run Python**, prepare the file with `python3 scripts/tthp_store.py create-event --root <copy> --operation <op> --payload <payload.json> --output <copy>/Events`. It sets the ID and timestamp, pins any new SL, MEM, IDEA, READ or POD number, adds a SHA-256 integrity block and refuses a change that would be rejected. **Otherwise** write the JSON yourself and leave out `integrity`; never make up a digest.
 4. Create the file in `Events/` under a new name, `tthp-event-<YYYYMMDDTHHMMSSZ>-<event_id>.json`. If your tool reports that the name exists or renames the file, stop: never overwrite.
 5. Verify: read the new file back by its returned ID, compare its contents with the event you created, and list or search again as in section 3. Replay that freshly discovered set with the directly read file. In search mode, include the directly read event in the replay even if search has not indexed it yet; deduplicate the same file by its file ID. Check that the event is applied exactly once and not rejected. Then reply "✅ Saved", with any new IDs and the search incompleteness warning when applicable. This verification does not prove unseen events or concurrent writes do not exist.
 6. If creation, ID read-back, content comparison or replay verification fails, reply "⚠️ Not saved" and show the event JSON in a code block. Explain that an unverified file may still exist and must be checked before saving by hand or retrying. If a write was interrupted, look for its `event_id` before trying again, so nothing is saved twice.
@@ -94,7 +101,7 @@ Owner statements ("TOM: …", "strike P3") are saved straight away. Your own inf
 
 ```json
 {
-  "schema_version": 1,
+  "schema_version": 2,
   "event_id": "0b6c2a1e-5d1f-4c55-9a51-3d2f6c9e7a10",
   "timestamp": "2027-01-04T07:30:00Z",
   "operation": "tom.add",
@@ -105,15 +112,15 @@ Owner statements ("TOM: …", "strike P3") are saved straight away. Your own inf
 
 - `event_id` is a new random UUID. `timestamp` is UTC and later than the newest existing event; if your clock says otherwise, use the newest timestamp plus one second. `target` is always `tthp`.
 - Optional fields: `precondition` (`{"head_event_id": "<newest event you read>"}`) and `integrity` (only ever written by the script).
-- Operations: `tom.add`, `priority.add`, `timeline.add`, `hygiene.add`, `note.add`, `item.strike`, `item.status`, `item.update`, `hygiene.grade`, `priority.reorder`, `swim_lane.create`, `swim_lane.update`, `swim_lane.log`, `pom.create`, `pom.update`, `pom.log`, `page.create`, `page.update`, `page.rollover`, `settings.update` and `batch`, plus exactly one `bootstrap.initialize` per TTHP. Read [references/EVENTS.md](references/EVENTS.md) for every payload and rule before writing.
+- Operations: `tom.add`, `priority.add`, `timeline.add`, `hygiene.add`, `note.add`, `item.strike`, `item.status`, `item.update`, `hygiene.grade`, `priority.reorder`, `swim_lane.create`, `swim_lane.update`, `swim_lane.log`, `memory.create`, `memory.update`, `memory.log`, `idea.create`, `idea.update`, `idea.log`, `read.create`, `read.update`, `read.log`, `pod.create`, `pod.update`, `pod.log`, `page.create`, `page.update`, `page.rollover`, `settings.update` and `batch`, plus exactly one `bootstrap.initialize` per TTHP. Read [references/EVENTS.md](references/EVENTS.md) for every payload and rule before writing.
 
-**IDs.** Priorities `P<n>`, Top of Mind `TOM<n>`, Timeline `TL<n>` and Hygiene `H<n>` take the next free number in their list. `next_sl = max(highest_allocated_sl, highest SL number) + 1` and `next_pom = max(historical_max_pom, highest POM number) + 1`. Allocate an SL or POM only from a fresh read, and put the number you announce in the payload's `id`: if another device took it first, the event is rejected and you create it again rather than silently renumbering.
+**IDs.** Priorities `P<n>`, Top of Mind `TOM<n>`, Timeline `TL<n>` and Hygiene `H<n>` take the next free number in their list. `next_sl = max(highest_allocated_sl, highest SL number) + 1`; MEM, IDEA, READ and POD follow the same rule, each with its own `highest_allocated_<mem|idea|read|pod>` (0 if absent). Allocate an SL, MEM, IDEA, READ or POD number only from a fresh read, and put the number you announce in the payload's `id`: if another device took it first, the event is rejected and you create it again rather than silently renumbering.
 
 **Snapshots** are caches, not business events. Create one as a new file in `Snapshots/` (script: `create-snapshot`) before every rollover, whenever 20 or more events have been added since the last one, or when the owner asks. Only create a snapshot from a complete live listing; if only search is available, explain that a complete history is needed and defer snapshot creation and rollover.
 
 ## 6. How a page looks
 
-Sections always appear in this order: Priorities, Top of Mind, Timeline, Hygiene, Swim Lanes, Notes.
+Sections always appear in this order: Priorities, Top of Mind, Timeline, Hygiene, Swim Lanes, Ideas, Read, Listen/Watch, Memories, Notes. Only open items appear in Ideas (`open`, `exploring`, `parked`), Read and Listen/Watch (`queued`, `in progress`), and Memories (not superseded).
 
 ```markdown
 # TTHP · cycle 3 · 2027-01-04 Mon
@@ -134,24 +141,36 @@ Sections always appear in this order: Priorities, Top of Mind, Timeline, Hygiene
 ## Swim Lanes
 - SL3 Data migration — active — next: dry run on staging
 
+## Ideas
+- IDEA0001 An Abstract Factory for Azure databases — open — SL3
+
+## Read
+- READ0001 ? — this paper — queued · https://example.com/paper
+
+## Listen/Watch
+- POD0001 ? — watch this podcast — queued · https://example.com/episode
+
+## Memories
+- MEM0001 How we rehearse a migration — runbook: yes
+
 ## Notes
 ### 2027-01-04 Mon
 - DECISION: ship behind a feature flag.
 
-_State: 48 events · next SL4 · next POM18_
+_State: 48 events · next SL4 · next MEM0002 · next IDEA0002 · next READ0002 · next POD0002_
 ```
 
 - The person who owns an item goes in parentheses after it. Status prefixes: `BLOCKED:`, `WAITING on <name>:`, `RISK:`, `DECISION:`.
 - Dates are written `YYYY-MM-DD Ddd`; the newest Notes date comes first.
 - Items archived by a rollover are hidden from the live page but stay in history.
-- **Swim lane view:** goal, owner or agent, status, next action, links, linked priorities and POMs, dated log (newest first).
-- **POM view:** `POM<n> <title>`, started, linked priority or swim lane, timebox, log, outcome, evidence links, runbook yes or no.
+- **Swim lane view:** goal, owner or agent, status, next action, links, linked priorities, dated log (newest first).
+- **Item view** (MEM, IDEA, READ, POD): the owner's wording, status, created date, links, linked priorities and swim lanes, dated log (newest first).
 
 ## 7. Routines
 
 ### Set up (no home folder, or an empty `Events/`)
 1. Say in one line what you will create.
-2. Ask in one message for: the owner's name; time zone; working hours; optionally a daily refresh time, manager, key people and a handoff partner (with their time zone and channel); the highest swim lane and POM numbers already used in an older system (default 0, never guess); forums that need a page; first Hygiene items with cadences.
+2. Ask in one message for: the owner's name; time zone; working hours; optionally a daily refresh time, manager, key people and a handoff partner (with their time zone and channel); the highest SL, MEM, IDEA, READ and POD numbers already used in an older system (default 0, never guess); forums that need a page; first Hygiene items with cadences.
 3. Establish that `Events/` is empty with a complete live listing, not an empty search or an attached ZIP. Show the bootstrap you will write. Once approved, create `Events/` and `Snapshots/` and save one `bootstrap.initialize` event (section 4; script: `init`). Never create a second bootstrap.
 4. Offer to import existing pages (see Import).
 
@@ -167,18 +186,83 @@ _State: 48 events · next SL4 · next POM18_
 
 ### During the day (apply and save at once)
 
-| The owner says | Operation |
-|---|---|
-| "TOM: X" or "add X to top of mind" | `tom.add` |
-| "add X to the timeline on <date>" / "add X to hygiene, weekly" | `timeline.add` / `hygiene.add` |
-| "add priority X" | `priority.add` (added last, `← Decision`) |
-| "strike X" or "done X" | `item.strike` (if more than one item matches, ask which) |
-| "grade <hygiene item> B" | `hygiene.grade` (`last_checked` is today) |
-| "block X on Y" / "waiting on Z for X" / "X is at risk" | `item.status` (`blocked`, `waiting` with `waiting_on`, `risk`) |
-| "note: …" / "decided: …" | `note.add` (prefix decisions with `DECISION:`) |
-| "move P5 to the top" or a new order | `priority.reorder` |
-| "new swim lane X" / "new POM X" | `swim_lane.create` / `pom.create` |
-| "log SL3: …" / "log POM18: …" | `swim_lane.log` / `pom.log` |
+The complete command vocabulary is in [references/vocabulary.json](references/vocabulary.json) and is reproduced below from that file. `TTHP help`, `TTHP ?` and "what can I say?" show the full grouped list and one example for each; `TTHP help <PREFIX>` shows that prefix's syntax, ID format and example. Help is read-only and never creates an event. Follow the prefix syntax literally: `|` separates the date or cadence from item text, and commas are ordinary text. The Python helper provides the same read-only output (`help`) and parser (`parse --text …`).
+
+Colon captures are owner wording and are saved straight away. Keep the entire left-side item text, including commas. `TL:` requires date and text separated by `|`; `HY:` accepts an optional cadence after `|`. `READ:` and `POD:` require the URL at the end; save the owner's note and URL, not linked content, and keep the title `?` unless verified. For `MEM:`, save the owner's supplied wording; if asked to summarize a session yourself, show the proposal and save only after acceptance.
+
+Natural-language aliases including "add priority", "new swim lane", `log SL…`, "strike" and "done" remain supported. POM is retired: `POM:`, "new POM" and `log POM…` do not create events; point the owner to `MEM:` instead.
+
+<!-- BEGIN GENERATED VOCABULARY -->
+### Top of Mind
+- **TOM:** — TOM: <text>; ID: `TOM<n>`. Operation: `tom.add`. Example: `TOM: Budget needs review`. **supported**.
+- **add to top of mind** — add <text> to top of mind; ID: `TOM<n>`. Example: `Add Budget needs review to top of mind`. **supported**.
+
+### Timeline
+- **TL:** — TL: <date> | <text>; ID: `TL<n>`. Operation: `timeline.add`. Example: `TL: 2027-01-16 | Release review`. **supported**.
+- **add to timeline** — add <text> to timeline on <date>; ID: `TL<n>`. Example: `Add Release review to timeline on 2027-01-16`. **supported**.
+
+### Hygiene
+- **HY:** — HY: <text> | <cadence> (cadence optional); ID: `H<n>`. Operation: `hygiene.add`. Example: `HY: Inbox triage | weekly`. **supported**.
+- **add to hygiene** — add <text> to hygiene, <cadence>; ID: `H<n>`. Example: `Add Inbox triage to hygiene, weekly`. **supported**.
+- **what's stinking?** — what's stinking?; ID: `none`. Example: `What's stinking?`. **supported**.
+- **grade** — grade <item or ID> <A-F or ?>; ID: `existing H<n>`. Example: `Grade Inbox triage B`. **supported**.
+
+### Priorities
+- **P:** — P: <text>; ID: `P<n>`. Operation: `priority.add`. Example: `P: Finish the design review`. **supported**.
+- **add priority** — add priority <text>; ID: `P<n>`. Example: `Add priority Finish the design review`. **supported**.
+- **strike; done** — strike <ID> | done <ID>; ID: `existing item ID`. Example: `Strike P3`. **supported**.
+- **move; reorder** — move <ID> to the top | reorder priorities <IDs>; ID: `existing item IDs`. Example: `Move P5 to the top`. **supported**.
+- **block; waiting; at risk** — block <ID> on <person> | waiting on <person> for <ID> | <ID> is at risk; ID: `existing item ID`. Example: `Block P3 on Alex`. **supported**.
+
+### Swim Lanes
+- **SL:** — SL: <title>; ID: `SL<n>`. Operation: `swim_lane.create`. Example: `SL: Data migration`. **supported**.
+- **new swim lane** — new swim lane <title>; ID: `SL<n>`. Example: `New swim lane Data migration`. **supported**.
+- **log SL** — log SL<n>: <text>; ID: `existing SL<n>`. Example: `Log SL3: staging rehearsal complete`. **supported**.
+
+### Memory
+- **MEM:** — MEM: <text>; ID: `MEM0001`. Operation: `memory.create`. Example: `MEM: Save the above session as a memory`. **supported**.
+
+### Ideas
+- **IDEA:** — IDEA: <text>; ID: `IDEA0001`. Operation: `idea.create`. Example: `IDEA: We should have an Abstract Factory for Azure Databases`. **supported**.
+
+### Read
+- **READ:** — READ: <title or note> <URL>; ID: `READ0001`. Operation: `read.create`. Example: `READ: this paper https://example.com/paper`. **supported**.
+
+### Listen/Watch
+- **POD:** — POD: <title or note> <URL>; ID: `POD0001`. Operation: `pod.create`. Example: `POD: watch this podcast https://example.com/episode`. **supported**.
+
+### Retired
+- **POM:** — Retired; use MEM: <text>; ID: `none`. Example: `MEM: Save the procedure as a memory`. **retired**.
+- **new POM** — Retired; use MEM: <text>; ID: `none`. Example: `MEM: Save the procedure as a memory`. **retired**.
+- **log POM** — Retired; log the procedure in its MEM item; ID: `none`. Example: `Log MEM0001: procedure updated`. **retired**.
+
+### Help
+- **TTHP help; TTHP ?; what can I say?** — TTHP help [<PREFIX>]; ID: `none`. Example: `TTHP help READ`. **supported**.
+
+### General
+- **show my TTHP; check my TTHP** — show my TTHP | check my TTHP; ID: `none`. Example: `Show my TTHP`. **supported**.
+- **start my day** — start my day; ID: `none`. Example: `Start my day`. **supported**.
+- **close my day** — close my day; ID: `none`. Example: `Close my day`. **supported**.
+- **show my week; report** — show my week | report; ID: `none`. Example: `Show my week`. **supported**.
+
+### Collections
+- **log MEM; log IDEA; log READ; log POD** — log <MEM|IDEA|READ|POD><nnnn>: <text>; ID: `existing collection ID`. Example: `Log IDEA0001: compare database options`. **supported**.
+- **update collection status** — <IDEA|READ|POD><nnnn> is <valid status>; ID: `existing collection ID`. Example: `IDEA0001 is exploring`. **supported**.
+
+### Notes
+- **note; decided** — note: <text> | decided: <text>; ID: `none`. Example: `Decided: ship behind a feature flag`. **supported**.
+
+### Cycles
+- **roll over** — roll over [<page>]; ID: `none`. Example: `Roll over TTHP`. **supported**.
+
+### Forums
+- **prep my forum** — prep my <forum>; ID: `none`. Example: `Prep my weekly sync`. **supported**.
+
+### Setup
+- **set up; import** — set up TTHP | import <source>; ID: `none`. Example: `Set up TTHP`. **supported**.
+<!-- END GENERATED VOCABULARY -->
+
+The vocabulary is generated with `render_vocabulary_section()` from `references/vocabulary.json`; the test suite checks that this block and the parser's handled prefixes exactly match the vocabulary source.
 
 ### Close my day
 1. Show what was struck and added today, and the Priorities nobody touched.
@@ -217,7 +301,6 @@ Settings live in the state; change them with `settings.update`.
 time_zone: <IANA name, e.g. America/Chicago>   # used for every date and T-n
 working_hours: <e.g. 08:00-17:00>
 daily_refresh: <e.g. 07:30, or null>
-pom_timebox_minutes: 25
 top_of_mind_limit: 7
 manager: <name or null>
 key_people: []                    # whose messages count as Top of Mind signals
@@ -242,7 +325,8 @@ Write every date and countdown in `time_zone`. When a handoff partner or meeting
 | File | When to use it |
 |---|---|
 | [references/EVENTS.md](references/EVENTS.md) | Before any write, rollover, recovery or manual replay: schemas, every operation, replay and conflict rules. |
-| `scripts/tthp_store.py` | Offline helper (Python 3, standard library only): `init`, `replay`, `create-event`, `create-snapshot`, `render`. It never touches cloud storage; you upload what it prepares. |
+| [references/vocabulary.json](references/vocabulary.json) | Machine-readable source of truth for capture prefixes, conversational commands, examples and retired phrases. |
+| `scripts/tthp_store.py` | Offline helper (Python 3, standard library only): `help`, `parse`, `init`, `replay`, `create-event`, `create-snapshot`, `render`. It never touches cloud storage; you upload what it prepares. |
 | `scripts/test_tthp_store.py` | Self-test for the helper: `python3 scripts/test_tthp_store.py`. |
 
 If you cannot run scripts, everything above still works by hand: the files are plain JSON.
