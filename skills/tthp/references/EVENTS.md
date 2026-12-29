@@ -110,9 +110,9 @@ Any other operation is rejected. References must exist: `swim_lane_id`, `priorit
 
 File name: `tthp-snapshot-<YYYYMMDDTHHMMSSZ>-<snapshot_id>.json` in `Snapshots/`.
 
-A snapshot is trusted only when it parses, its integrity and `state_sha256` (when present) match, its `included_event_ids` are exactly the first events of the full replay, and its `state` equals the replayed state at its last event. Otherwise it is ignored with a warning. If it lists events that are missing from `Events/`, list the folder again before trusting anything: the listing may be incomplete or files may have been removed.
+A snapshot is trusted only when it parses, its integrity and `state_sha256` (when present) match, its `included_event_ids` are exactly the first events of the replay, and its `state` equals the replayed state at its last event. Otherwise it is ignored with a warning. If it lists events missing from `Events/`, list the folder again if possible; otherwise warn which IDs are missing from the search results or supplied ZIP. Search may be incomplete or files may have been removed. Verification covers only the supplied files, not unseen live history.
 
-**Replaying by hand:** take the newest snapshot, then apply every event whose ID is not in its `included_event_ids`, in `(timestamp, event_id)` order, following section 4.
+**Replaying by hand:** replay from the bootstrap following section 3, validating snapshots against that replay rather than using an unverified snapshot to fill gaps.
 
 ## 6. Two devices and conflicts
 
