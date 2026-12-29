@@ -12,6 +12,8 @@ Commands:
   create-event     prepare one new event, checked against the current state
   create-snapshot  prepare a snapshot of the current replayed state
   render           print a Markdown view of a page or of one numbered item
+  help             show the read-only command vocabulary
+  parse            parse a capture prefix without writing an event
 """
 import argparse
 import copy
@@ -25,6 +27,12 @@ import uuid
 
 SCHEMA_VERSION = 1  # state and snapshot files
 EVENT_SCHEMA_VERSION = 2  # new events; schema 1 events written by 2.x still replay
+VOCABULARY_PATH = pathlib.Path(__file__).resolve().parents[1] / 'references' / 'vocabulary.json'
+PREFIX_HANDLERS = {
+    'TOM': 'tom.add', 'TL': 'timeline.add', 'HY': 'hygiene.add', 'P': 'priority.add',
+    'SL': 'swim_lane.create', 'MEM': 'memory.create', 'IDEA': 'idea.create',
+    'READ': 'read.create', 'POD': 'pod.create',
+}
 CANONICAL = 'sort_keys=true,separators=(comma,colon),ensure_ascii=false'
 TARGET = 'tthp'
 MASTER_PAGE = 'TTHP'
@@ -112,6 +120,107 @@ def file_stamp(timestamp):
 
 def read_json(path):
     return json.loads(path.read_text(encoding='utf-8-sig'))
+
+
+def vocabulary():
+    return read_json(VOCABULARY_PATH)
+
+
+def render_vocabulary_section():
+    data = vocabulary()
+    lines = ['<!-- BEGIN GENERATED VOCABULARY -->']
+    entries = data['prefixes'] + data['commands']
+    groups = list(dict.fromkeys(entry['group'] for entry in entries))
+    for group in groups:
+        lines += ['', f'### {group}']
+        for entry in entries:
+            if entry['group'] == group:
+                phrase = entry.get('prefix') or entry['phrase']
+                operation = f" Operation: `{entry['operation']}`." if entry.get('operation') else ''
+                lines.append(f"- **{phrase}** — {entry['syntax']}; ID: `{entry['id_format']}`."
+                             f"{operation} "
+                             f"Example: `{entry['example']}`. **{entry['status']}**.")
+    lines += ['', '<!-- END GENERATED VOCABULARY -->']
+    return '\n'.join(lines)
+
+
+def render_help(prefix=None):
+    data = vocabulary()
+    if prefix:
+        normalized = prefix.strip().upper().rstrip(':') + ':'
+        entry = next((item for item in data['prefixes'] if item['prefix'] == normalized), None)
+        if entry is None:
+            raise StoreError(f'unknown prefix {prefix!r}; run TTHP help')
+        return (f"{entry['prefix']} — {entry['target']} — ID: {entry['id_format']}\n"
+                f"Syntax: {entry['syntax']}\nExample: {entry['example']}\n"
+                f"Status: {entry['status']}")
+    entries = data['prefixes'] + data['commands']
+    groups = list(dict.fromkeys(entry['group'] for entry in entries))
+    lines = ['TTHP vocabulary (read-only help)']
+    for group in groups:
+        lines += ['', f'{group}:']
+        for entry in entries:
+            if entry['group'] == group:
+                phrase = entry.get('prefix') or entry['phrase']
+                lines.append(f"- {phrase} — {entry['example']} [{entry['status']}]")
+    return '\n'.join(lines)
+
+
+def parse_prefix(text):
+    """Parse a capture prefix into an operation and payload without writing an event."""
+    data = vocabulary()
+    match = re.match(r'^\s*([A-Za-z]+):\s*(.*?)\s*$', text, re.DOTALL)
+    if not match:
+        raise StoreError('expected a capture prefix; run TTHP help')
+    prefix, value = match.group(1).upper(), match.group(2).strip()
+    entry = next((item for item in data['prefixes'] if item['prefix'] == prefix + ':'), None)
+    if entry is None:
+        raise StoreError(f'unknown prefix {prefix}:; run TTHP help')
+    if entry['status'] == 'retired':
+        raise StoreError(f"{prefix}: is retired; use MEM: instead")
+    operation = PREFIX_HANDLERS.get(prefix)
+    if operation != entry.get('operation'):
+        raise StoreError(f'{prefix}: is not available; run TTHP help')
+    if not value:
+        raise StoreError(f'{prefix}: needs a value; syntax: {entry["syntax"]}')
+    if prefix in ('TOM', 'IDEA', 'MEM', 'P'):
+        payload = {'text': value}
+    elif prefix == 'TL':
+        fields = value.split('|', 1)
+        if len(fields) != 2 or not fields[0].strip() or not fields[1].strip():
+            raise StoreError('TL: syntax is TL: <date> | <text>')
+        payload = {'date': fields[0].strip(), 'text': fields[1].strip()}
+    elif prefix == 'HY':
+        fields = value.split('|', 1)
+        payload = {'text': fields[0].strip()}
+        if not payload['text']:
+            raise StoreError('HY: item text is required')
+        if len(fields) == 2:
+            if not fields[1].strip():
+                raise StoreError('HY: cadence after | cannot be empty')
+            payload['cadence'] = fields[1].strip()
+    elif prefix == 'SL':
+        payload = {'title': value}
+    else:
+        url_match = re.search(r'(https?://\S+)\s*$', value)
+        if not url_match:
+            raise StoreError(f'{prefix}: syntax is {entry["syntax"]}')
+        note = value[:url_match.start()].strip()
+        if not note:
+            raise StoreError(f'{prefix}: include an owner note before the URL')
+        payload = {'text': note, 'title': '?', 'links': [url_match.group(1)]}
+    return {'operation': operation, 'payload': payload}
+
+
+def parse_command(text):
+    """Parse help, capture and retired commands without creating or changing an event."""
+    if re.match(r'^\s*(?:tthp\s+help(?:\s+([A-Za-z]+):?)?|tthp\s+\?|what\s+can\s+i\s+say\??)\s*$',
+                text, re.IGNORECASE):
+        match = re.match(r'^\s*tthp\s+help(?:\s+([A-Za-z]+):?)?', text, re.IGNORECASE)
+        return {'status': 'help', 'text': render_help(match.group(1) if match else None)}
+    if re.match(r'^\s*(?:new\s+pom\b|log\s+pom\d*\b|pom\s*:)', text, re.IGNORECASE):
+        return {'status': 'retired', 'message': 'POMs are retired; use MEM: to save a memory.'}
+    return parse_prefix(text)
 
 
 def write_new(path, obj):
@@ -1061,10 +1170,19 @@ def main(argv=None):
     cmd.add_argument('--item', help='SL<n>, MEM<nnnn>, IDEA<nnnn>, READ<nnnn>, POD<nnnn> or a legacy POM<n>')
     cmd.add_argument('--poms', action='store_true', help='also list legacy POMs (hidden by default)')
     cmd.add_argument('--today', help='YYYY-MM-DD; defaults to today in the configured time zone')
+    cmd = commands.add_parser('help', aliases=['?', 'what-can-i-say'], help='show the vocabulary (read-only)')
+    cmd.add_argument('prefix', nargs='?', help='show details for one capture prefix')
+    cmd = commands.add_parser('parse', help='parse a capture prefix without writing an event')
+    cmd.add_argument('--text', required=True, help='the complete user utterance')
     args = parser.parse_args(argv)
-    root = pathlib.Path(args.root)
+    root = pathlib.Path(args.root) if hasattr(args, 'root') else None
     try:
-        if args.command == 'init':
+        if args.command in ('help', '?', 'what-can-i-say'):
+            print(render_help(args.prefix))
+            return 0
+        if args.command == 'parse':
+            result = parse_command(args.text)
+        elif args.command == 'init':
             result = init(root, read_json(pathlib.Path(args.config)), args.output)
         elif args.command == 'replay':
             state, info = replay(root)

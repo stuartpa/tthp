@@ -1,5 +1,11 @@
 # Changelog
 
+## 3.1.0 - 2026-12-29
+
+- Add a machine-readable command vocabulary as the source for capture-prefix parsing, read-only help and the generated vocabulary section in SKILL.md.
+- Add `TTHP help`, `TTHP ?`, `what can I say?` and prefix-specific help; support `TOM:`, `TL:`, `HY:`, `P:`, `SL:`, `MEM:`, `IDEA:`, `READ:` and `POD:` captures. Commas remain part of item text.
+- List retired POM phrases with a MEM redirect; parsing and help do not write events.
+
 ## 3.0.0 - 2026-12-29
 
 - New numbered collections: Memory (`MEM0001`), Idea (`IDEA0001`), Read (`READ0001`) and Listen/Watch (`POD0001`), each with create, update and log operations, a dated log and optional linked priorities and swim lanes.

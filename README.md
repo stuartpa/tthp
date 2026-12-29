@@ -16,7 +16,7 @@ Your TTHP data lives in your own folder (Events/ and Snapshots/) and is not part
 
 ## Use
 
-Say **show my TTHP**, **start my day**, **TOM: …**, **strike P3**, **new swim lane …**, **MEM: …**, **IDEA: …**, **READ: …**, **POD: …**, **what's stinking?**, **close my day** or **roll over**. See [SKILL.md](skills/tthp/SKILL.md) for every routine and [EVENTS.md](skills/tthp/references/EVENTS.md) for the storage format.
+Say **TTHP help** or **what can I say?** to see the full command vocabulary. Capture items with **TOM: …**, **TL: date | text**, **HY: … | cadence**, **P: …**, **SL: …**, **MEM: …**, **IDEA: …**, **READ: note URL** or **POD: note URL**. See [SKILL.md](skills/tthp/SKILL.md) and the [machine-readable vocabulary](skills/tthp/references/vocabulary.json).
 
 ## Develop
 

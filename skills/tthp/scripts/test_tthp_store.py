@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Self-test for tthp_store.py. Run: python3 scripts/test_tthp_store.py"""
 import datetime as dt
+import contextlib
+import io
 import json
 import pathlib
 import sys
@@ -148,6 +150,86 @@ class StoreTests(unittest.TestCase):
         self.assertEqual(state['poms'], [])
         self.assertIn('retired', state['rejected_events'][0]['reason'])
         self.assertNotIn('pom_timebox_minutes', state['settings'])
+
+    def test_vocabulary_matches_prefix_handlers_and_skill(self):
+        data = store.vocabulary()
+        prefix_fields = {'prefix', 'group', 'target', 'id_format', 'operation', 'syntax', 'example', 'status'}
+        command_fields = {'phrase', 'group', 'target', 'id_format', 'syntax', 'example', 'status'}
+        self.assertTrue(all(prefix_fields <= entry.keys() for entry in data['prefixes']))
+        self.assertTrue(all(command_fields <= entry.keys() for entry in data['commands']))
+        supported = {entry['prefix'][:-1]: entry['operation'] for entry in data['prefixes']
+                     if entry['status'] == 'supported'}
+        self.assertEqual(supported, store.PREFIX_HANDLERS)
+        skill = (pathlib.Path(__file__).resolve().parents[1] / 'SKILL.md').read_text(encoding='utf-8')
+        block = skill.split('<!-- BEGIN GENERATED VOCABULARY -->', 1)[1].split(
+            '<!-- END GENERATED VOCABULARY -->', 1)[0].strip()
+        self.assertEqual(block, store.render_vocabulary_section().split(
+            '<!-- BEGIN GENERATED VOCABULARY -->', 1)[1].split(
+                '<!-- END GENERATED VOCABULARY -->', 1)[0].strip())
+        self.assertEqual({entry['prefix'] for entry in data['prefixes'] if entry['status'] == 'retired'},
+                         {'POM:'})
+
+    def test_every_capture_prefix_parses(self):
+        cases = {
+            'TOM: Budget, hiring, and reviews': ('tom.add', {'text': 'Budget, hiring, and reviews'}),
+            'TL: 2030-01-19 | Release review, if ready': (
+                'timeline.add', {'date': '2030-01-19', 'text': 'Release review, if ready'}),
+            'HY: Inbox triage, weekly review': ('hygiene.add', {'text': 'Inbox triage, weekly review'}),
+            'HY: Inbox triage | weekly': (
+                'hygiene.add', {'text': 'Inbox triage', 'cadence': 'weekly'}),
+            'P: Finish design, then send it': ('priority.add', {'text': 'Finish design, then send it'}),
+            'SL: Data migration, phase 2': ('swim_lane.create', {'title': 'Data migration, phase 2'}),
+            'MEM: Session summary, decision and follow-up': (
+                'memory.create', {'text': 'Session summary, decision and follow-up'}),
+            'IDEA: Abstract Factory for Azure Databases, with provider adapters': (
+                'idea.create', {'text': 'Abstract Factory for Azure Databases, with provider adapters'}),
+            'READ: this paper https://example.com/paper?q=one,two': (
+                'read.create', {'text': 'this paper', 'title': '?', 'links': ['https://example.com/paper?q=one,two']}),
+            'POD: watch this podcast https://example.com/episode': (
+                'pod.create', {'text': 'watch this podcast', 'title': '?', 'links': ['https://example.com/episode']}),
+        }
+        for utterance, expected in cases.items():
+            with self.subTest(utterance=utterance):
+                result = store.parse_prefix(utterance)
+                self.assertEqual((result['operation'], result['payload']), expected)
+
+    def test_help_and_parse_are_read_only_and_pom_redirects(self):
+        events_before = sorted(path.name for path in (self.root / 'Events').glob('*.json'))
+        all_help = io.StringIO()
+        with contextlib.redirect_stdout(all_help):
+            self.assertEqual(store.main(['help']), 0)
+        self.assertIn('TOM:', all_help.getvalue())
+        self.assertIn('TL:', all_help.getvalue())
+        self.assertIn('HY:', all_help.getvalue())
+        self.assertIn('P:', all_help.getvalue())
+        self.assertIn('POM:', all_help.getvalue())
+        self.assertIn('retired', all_help.getvalue())
+        self.assertEqual(store.parse_command('TTHP ?')['status'], 'help')
+        self.assertEqual(store.parse_command('what can I say?')['status'], 'help')
+        self.assertIn('READ: <title or note> <URL>', store.parse_command('TTHP help READ')['text'])
+        for alias in ('?', 'what-can-i-say'):
+            with contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(store.main([alias]), 0)
+        detail = store.render_help('READ')
+        self.assertIn('READ0001', detail)
+        self.assertIn('READ: <title or note> <URL>', detail)
+        self.assertEqual(store.parse_command('POM: old work')['status'], 'retired')
+        for utterance in ('new POM Investigate', 'log POM42: done'):
+            with self.subTest(utterance=utterance):
+                result = store.parse_command(utterance)
+                self.assertEqual(result['status'], 'retired')
+                self.assertIn('MEM:', result['message'])
+        parsed = io.StringIO()
+        with contextlib.redirect_stdout(parsed):
+            self.assertEqual(store.main(['parse', '--text', 'TOM: no event']), 0)
+        self.assertEqual(json.loads(parsed.getvalue())['payload']['text'], 'no event')
+        self.assertEqual(sorted(path.name for path in (self.root / 'Events').glob('*.json')), events_before)
+
+    def test_invalid_prefix_syntax_is_rejected(self):
+        for utterance in ('TL: missing separator', 'HY: | weekly', 'READ: no url', 'POM: retired'):
+            with self.subTest(utterance=utterance):
+                with self.assertRaises(store.StoreError):
+                    store.parse_prefix(utterance)
 
     def test_unsealed_manual_event_is_accepted(self):
         self.manual('manual.json', 'tom.add', {'text': 'Written by hand'}, 5, '00000000-0000-4000-8000-000000000001')

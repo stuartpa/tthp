@@ -7,7 +7,7 @@ description: TTHP (Top of Mind, Timeline, Hygiene into Priorities) is a lightwei
 
 **Top of Mind, Timeline, Hygiene → Priorities** · event schema 2
 
-Plugin version: 3.0.0
+Plugin version: 3.1.0
 
 TTHP is a durable, low-ceremony way to run a job. There is one living page for everything the owner is accountable for, plus one page per recurring forum (a 1:1, a team sync, a project review). Three input sections feed one ordered list of Priorities. Finished work is struck through, never deleted, and every change is kept as history.
 
@@ -186,21 +186,83 @@ _State: 48 events · next SL4 · next MEM0002 · next IDEA0002 · next READ0002 
 
 ### During the day (apply and save at once)
 
-| The owner says | Operation |
-|---|---|
-| "TOM: X" or "add X to top of mind" | `tom.add` |
-| "add X to the timeline on <date>" / "add X to hygiene, weekly" | `timeline.add` / `hygiene.add` |
-| "add priority X" | `priority.add` (added last, `← Decision`) |
-| "strike X" or "done X" | `item.strike` (if more than one item matches, ask which) |
-| "grade <hygiene item> B" | `hygiene.grade` (`last_checked` is today) |
-| "block X on Y" / "waiting on Z for X" / "X is at risk" | `item.status` (`blocked`, `waiting` with `waiting_on`, `risk`) |
-| "note: …" / "decided: …" | `note.add` (prefix decisions with `DECISION:`) |
-| "move P5 to the top" or a new order | `priority.reorder` |
-| "new swim lane X" | `swim_lane.create` |
-| "IDEA: X" / "READ: X <URL>" / "POD: X <URL>" | `idea.create` / `read.create` / `pod.create` |
-| "MEM: save the above as a memory" | draft the summary and show it; `memory.create` only after the owner accepts |
-| "log SL3: …" / "log IDEA0001: …" | `swim_lane.log` / `idea.log` (likewise `memory.log`, `read.log`, `pod.log`) |
-| "start READ0001" / "IDEA0001 is adopted" | `read.update` / `idea.update` with `changes.status` |
+The complete command vocabulary is in [references/vocabulary.json](references/vocabulary.json) and is reproduced below from that file. `TTHP help`, `TTHP ?` and "what can I say?" show the full grouped list and one example for each; `TTHP help <PREFIX>` shows that prefix's syntax, ID format and example. Help is read-only and never creates an event. Follow the prefix syntax literally: `|` separates the date or cadence from item text, and commas are ordinary text. The Python helper provides the same read-only output (`help`) and parser (`parse --text …`).
+
+Colon captures are owner wording and are saved straight away. Keep the entire left-side item text, including commas. `TL:` requires date and text separated by `|`; `HY:` accepts an optional cadence after `|`. `READ:` and `POD:` require the URL at the end; save the owner's note and URL, not linked content, and keep the title `?` unless verified. For `MEM:`, save the owner's supplied wording; if asked to summarize a session yourself, show the proposal and save only after acceptance.
+
+Natural-language aliases including "add priority", "new swim lane", `log SL…`, "strike" and "done" remain supported. POM is retired: `POM:`, "new POM" and `log POM…` do not create events; point the owner to `MEM:` instead.
+
+<!-- BEGIN GENERATED VOCABULARY -->
+### Top of Mind
+- **TOM:** — TOM: <text>; ID: `TOM<n>`. Operation: `tom.add`. Example: `TOM: Budget needs review`. **supported**.
+- **add to top of mind** — add <text> to top of mind; ID: `TOM<n>`. Example: `Add Budget needs review to top of mind`. **supported**.
+
+### Timeline
+- **TL:** — TL: <date> | <text>; ID: `TL<n>`. Operation: `timeline.add`. Example: `TL: 2027-01-16 | Release review`. **supported**.
+- **add to timeline** — add <text> to timeline on <date>; ID: `TL<n>`. Example: `Add Release review to timeline on 2027-01-16`. **supported**.
+
+### Hygiene
+- **HY:** — HY: <text> | <cadence> (cadence optional); ID: `H<n>`. Operation: `hygiene.add`. Example: `HY: Inbox triage | weekly`. **supported**.
+- **add to hygiene** — add <text> to hygiene, <cadence>; ID: `H<n>`. Example: `Add Inbox triage to hygiene, weekly`. **supported**.
+- **what's stinking?** — what's stinking?; ID: `none`. Example: `What's stinking?`. **supported**.
+- **grade** — grade <item or ID> <A-F or ?>; ID: `existing H<n>`. Example: `Grade Inbox triage B`. **supported**.
+
+### Priorities
+- **P:** — P: <text>; ID: `P<n>`. Operation: `priority.add`. Example: `P: Finish the design review`. **supported**.
+- **add priority** — add priority <text>; ID: `P<n>`. Example: `Add priority Finish the design review`. **supported**.
+- **strike; done** — strike <ID> | done <ID>; ID: `existing item ID`. Example: `Strike P3`. **supported**.
+- **move; reorder** — move <ID> to the top | reorder priorities <IDs>; ID: `existing item IDs`. Example: `Move P5 to the top`. **supported**.
+- **block; waiting; at risk** — block <ID> on <person> | waiting on <person> for <ID> | <ID> is at risk; ID: `existing item ID`. Example: `Block P3 on Alex`. **supported**.
+
+### Swim Lanes
+- **SL:** — SL: <title>; ID: `SL<n>`. Operation: `swim_lane.create`. Example: `SL: Data migration`. **supported**.
+- **new swim lane** — new swim lane <title>; ID: `SL<n>`. Example: `New swim lane Data migration`. **supported**.
+- **log SL** — log SL<n>: <text>; ID: `existing SL<n>`. Example: `Log SL3: staging rehearsal complete`. **supported**.
+
+### Memory
+- **MEM:** — MEM: <text>; ID: `MEM0001`. Operation: `memory.create`. Example: `MEM: Save the above session as a memory`. **supported**.
+
+### Ideas
+- **IDEA:** — IDEA: <text>; ID: `IDEA0001`. Operation: `idea.create`. Example: `IDEA: We should have an Abstract Factory for Azure Databases`. **supported**.
+
+### Read
+- **READ:** — READ: <title or note> <URL>; ID: `READ0001`. Operation: `read.create`. Example: `READ: this paper https://example.com/paper`. **supported**.
+
+### Listen/Watch
+- **POD:** — POD: <title or note> <URL>; ID: `POD0001`. Operation: `pod.create`. Example: `POD: watch this podcast https://example.com/episode`. **supported**.
+
+### Retired
+- **POM:** — Retired; use MEM: <text>; ID: `none`. Example: `MEM: Save the procedure as a memory`. **retired**.
+- **new POM** — Retired; use MEM: <text>; ID: `none`. Example: `MEM: Save the procedure as a memory`. **retired**.
+- **log POM** — Retired; log the procedure in its MEM item; ID: `none`. Example: `Log MEM0001: procedure updated`. **retired**.
+
+### Help
+- **TTHP help; TTHP ?; what can I say?** — TTHP help [<PREFIX>]; ID: `none`. Example: `TTHP help READ`. **supported**.
+
+### General
+- **show my TTHP; check my TTHP** — show my TTHP | check my TTHP; ID: `none`. Example: `Show my TTHP`. **supported**.
+- **start my day** — start my day; ID: `none`. Example: `Start my day`. **supported**.
+- **close my day** — close my day; ID: `none`. Example: `Close my day`. **supported**.
+- **show my week; report** — show my week | report; ID: `none`. Example: `Show my week`. **supported**.
+
+### Collections
+- **log MEM; log IDEA; log READ; log POD** — log <MEM|IDEA|READ|POD><nnnn>: <text>; ID: `existing collection ID`. Example: `Log IDEA0001: compare database options`. **supported**.
+- **update collection status** — <IDEA|READ|POD><nnnn> is <valid status>; ID: `existing collection ID`. Example: `IDEA0001 is exploring`. **supported**.
+
+### Notes
+- **note; decided** — note: <text> | decided: <text>; ID: `none`. Example: `Decided: ship behind a feature flag`. **supported**.
+
+### Cycles
+- **roll over** — roll over [<page>]; ID: `none`. Example: `Roll over TTHP`. **supported**.
+
+### Forums
+- **prep my forum** — prep my <forum>; ID: `none`. Example: `Prep my weekly sync`. **supported**.
+
+### Setup
+- **set up; import** — set up TTHP | import <source>; ID: `none`. Example: `Set up TTHP`. **supported**.
+<!-- END GENERATED VOCABULARY -->
+
+The vocabulary is generated with `render_vocabulary_section()` from `references/vocabulary.json`; the test suite checks that this block and the parser's handled prefixes exactly match the vocabulary source.
 
 ### Close my day
 1. Show what was struck and added today, and the Priorities nobody touched.
@@ -263,7 +325,8 @@ Write every date and countdown in `time_zone`. When a handoff partner or meeting
 | File | When to use it |
 |---|---|
 | [references/EVENTS.md](references/EVENTS.md) | Before any write, rollover, recovery or manual replay: schemas, every operation, replay and conflict rules. |
-| `scripts/tthp_store.py` | Offline helper (Python 3, standard library only): `init`, `replay`, `create-event`, `create-snapshot`, `render`. It never touches cloud storage; you upload what it prepares. |
+| [references/vocabulary.json](references/vocabulary.json) | Machine-readable source of truth for capture prefixes, conversational commands, examples and retired phrases. |
+| `scripts/tthp_store.py` | Offline helper (Python 3, standard library only): `help`, `parse`, `init`, `replay`, `create-event`, `create-snapshot`, `render`. It never touches cloud storage; you upload what it prepares. |
 | `scripts/test_tthp_store.py` | Self-test for the helper: `python3 scripts/test_tthp_store.py`. |
 
 If you cannot run scripts, everything above still works by hand: the files are plain JSON.
