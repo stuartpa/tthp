@@ -1,5 +1,11 @@
 # Changelog
 
+## 3.2.0 - 2026-12-30
+
+- Save a verified Markdown snapshot after every successful write, with a rendered page and canonical JSON integrity, while retaining legacy JSON snapshot and schema 1/2 event compatibility.
+- Read the latest checkpoint first, look up exact filenames, retry cloud opens and show a labelled incomplete view when later files are unreadable; block writes until the read succeeds.
+- Persist the TTHP home and excluded abandoned path, and prefer OneDrive cloud retrieval.
+
 ## 3.1.0 - 2026-12-29
 
 - Add a machine-readable command vocabulary as the source for capture-prefix parsing, read-only help and the generated vocabulary section in SKILL.md.

@@ -677,7 +677,7 @@ def check_event(event):
     verify_seal(event)
 
 
-def load_events(root, warnings, skip=(), unread=None):
+def load_events(root, warnings, skip=(), unread=None, file_names=None):
     folder = pathlib.Path(root) / 'Events'
     if not folder.is_dir():
         raise StoreError(f'there is no Events folder in {root}')
@@ -704,6 +704,8 @@ def load_events(root, warnings, skip=(), unread=None):
             warnings.append(f'{name}: skipped, {exc}')
             continue
         copies.setdefault(event['event_id'], []).append(event)
+        if file_names is not None:
+            file_names[event['event_id']] = name
     events = []
     for event_id, found in copies.items():
         if any(other != found[0] for other in found[1:]):
@@ -724,14 +726,20 @@ def load_snapshots(root, warnings):
     for path in sorted(list(folder.rglob('*.json')) + list(folder.rglob('*.md'))):
         name = path.relative_to(root).as_posix()
         try:
+            for attempt in range(3):
+                try:
+                    text = path.read_text(encoding='utf-8-sig')
+                    break
+                except OSError:
+                    if attempt == 2:
+                        raise
             if path.suffix == '.md':
-                text = path.read_text(encoding='utf-8-sig')
                 match = re.search(r'(?ms)^```json\s*\n(.*?)^```\s*$', text)
                 if not match:
                     raise Rejected('no fenced JSON snapshot')
                 snap = json.loads(match.group(1))
             else:
-                snap = read_json(path)
+                snap = json.loads(text)
             if not isinstance(snap, dict) or snap.get('schema_version') != SCHEMA_VERSION:
                 raise Rejected('not a schema 1 snapshot')
             verify_seal(snap)
@@ -741,7 +749,7 @@ def load_snapshots(root, warnings):
             if 'state_sha256' in snap and snap['state_sha256'] != digest(snap['state']):
                 raise Rejected('state checksum does not match')
             parse_utc(snap.get('created_at'))
-        except (OSError, ValueError, Rejected) as exc:
+        except (OSError, ValueError, Rejected, TypeError) as exc:
             warnings.append(f'{name}: skipped, {exc}')
             continue
         found.append((name, snap))
@@ -752,6 +760,7 @@ def replay(root, unread_files=()):
     """Return (state, info). Raises StoreError only when nothing can be trusted."""
     warnings = []
     unread = list(unread_files)
+    file_names = {}
     snapshots = load_snapshots(root, warnings)
     candidates = []
     for name, snap in snapshots:
@@ -770,13 +779,16 @@ def replay(root, unread_files=()):
             continue
     selected = max(candidates, default=None)
     skip = set(selected[3]['event_files']) if selected else set()
-    events = load_events(root, warnings, skip, unread)
+    events = load_events(root, warnings, skip, unread, file_names)
     if selected:
         head_time, head_id, name, snap = selected
         if any((parse_utc(e['timestamp']), e['event_id']) <= (head_time, head_id)
                or e['event_id'] in snap['included_event_ids'] for e in events):
             warnings.append(f'{name}: earlier or conflicting events found; replaying full history')
-            events = load_events(root, warnings, unread=unread)
+            missing = [p for p in skip if not (pathlib.Path(root) / p).is_file()]
+            if missing:
+                raise StoreError('full replay required but historical files were not supplied: ' + ', '.join(sorted(missing)))
+            events = load_events(root, warnings, unread=unread, file_names=file_names)
             selected = None
     if selected:
         state = copy.deepcopy(snap['state'])
@@ -800,6 +812,7 @@ def replay(root, unread_files=()):
         info = {'events': processed, 'head_event_id': processed[-1],
                 'head_timestamp': events[-1]['timestamp'] if events else snap['head_timestamp'],
                 'snapshots_verified': [name], 'snapshots_found': len(snapshots), 'warnings': warnings,
+                'head_event_file': file_names.get(processed[-1], snap.get('head_event_file')),
                 'unread_files': sorted(set(unread)), 'event_files': sorted(skip | {
                     p.relative_to(root).as_posix() for p in (pathlib.Path(root) / 'Events').rglob('*.json')})}
         return state, info
@@ -853,6 +866,7 @@ def replay(root, unread_files=()):
     head = events[-1]
     info = {'events': processed, 'head_event_id': processed[-1], 'head_timestamp': head['timestamp'],
             'snapshots_verified': verified, 'snapshots_found': len(snapshots), 'warnings': warnings,
+            'head_event_file': file_names.get(processed[-1]),
             'unread_files': [], 'event_files': sorted(
                 p.relative_to(root).as_posix() for p in (pathlib.Path(root) / 'Events').rglob('*.json'))}
     return state, info
@@ -945,7 +959,7 @@ def create_event(root, operation, payload, output, event_id=None, timestamp=None
     path = write_new(target_path(output, 'tthp-event', event['timestamp'], event_id), event)
     return {'prepared': str(path), 'file_name': path.name, 'event_id': event_id,
             'new_ids': new_ids(state, after), 'notes': notes,
-            'latest_snapshot': info['snapshots_verified'][-1] if info['snapshots_verified'] else None,
+            'latest_snapshot': pathlib.PurePosixPath(info['snapshots_verified'][-1]).name if info['snapshots_verified'] else None,
             'head_event': path.name}
 
 
@@ -956,16 +970,19 @@ def create_snapshot(root, output, unread_files=()):
     snap = {'schema_version': SCHEMA_VERSION, 'snapshot_id': str(uuid.uuid4()), 'created_at': utc_now(),
             'source': 'full replay by tthp_store.py', 'included_event_ids': info['events'],
             'state': state, 'state_sha256': digest(state), 'head_timestamp': info['head_timestamp'],
-            'event_files': info['event_files']}
+            'event_files': info['event_files'], 'head_event_file': info['head_event_file']}
     seal(snap)
     path = target_path(output, 'tthp-snapshot', snap['created_at'], snap['snapshot_id'])
     if pathlib.Path(output).is_dir():
         path = path.with_suffix('.md')
+    elif path.suffix != '.md':
+        raise StoreError('snapshot output file must have a .md extension')
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open('x', encoding='utf-8') as handle:
         handle.write(render_page(state, info) + '\n## Snapshot data\n\n```json\n' +
                      json.dumps(snap, ensure_ascii=False, indent=2) + '\n```\n')
     return {'prepared': str(path), 'file_name': path.name, 'snapshot_id': snap['snapshot_id'],
+            'head_event': pathlib.PurePosixPath(info['head_event_file']).name if info['head_event_file'] else None,
             'included_events': len(info['events']), 'warnings': info['warnings']}
 
 

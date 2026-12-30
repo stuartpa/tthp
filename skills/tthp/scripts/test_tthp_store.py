@@ -42,6 +42,8 @@ class StoreTests(unittest.TestCase):
     def test_bootstrap_counters_and_pages(self):
         state, info = store.replay(self.root)
         self.assertEqual((state['next_sl'], state['next_pom']), (3, 42))
+        self.assertEqual(state['settings']['home'], 'Documents/TTHP')
+        self.assertEqual(state['settings']['excluded_paths'], ['Documents/documents/Copilot/Created'])
         self.assertEqual(state['hygiene'][0]['id'], 'H1')
         self.assertEqual(state['pages'][0]['name'], 'TTHP Weekly sync')
         self.assertEqual(info['warnings'], [])
@@ -295,8 +297,6 @@ class StoreTests(unittest.TestCase):
         self.assertEqual(path.suffix, '.md')
         text = path.read_text(encoding='utf-8')
         self.assertIn('Before snapshot', text)
-        data = store.load_snapshots(self.root, [])[0][1]
-        data['state']['next_pom'] = 1
         path.write_text(text.replace('"next_pom": 42', '"next_pom": 1'), encoding='utf-8')
         _, info = store.replay(self.root)
         self.assertEqual(info['snapshots_verified'], [])
@@ -359,6 +359,29 @@ class StoreTests(unittest.TestCase):
         state, info = store.replay(self.root)
         self.assertEqual([x['text'] for x in state['top_of_mind']], ['Safe', 'Unread'])
         self.assertEqual(info['unread_files'], [])
+
+    def test_snapshot_filename_and_head_are_reported(self):
+        first = self.event('tom.add', {'text': 'First'})
+        snap = store.create_snapshot(self.root, self.root / 'Snapshots')
+        self.assertEqual(snap['head_event'], first['file_name'])
+        second = self.event('tom.add', {'text': 'Second'})
+        self.assertEqual(second['latest_snapshot'], snap['file_name'])
+        self.assertEqual(second['head_event'], second['file_name'])
+        snap2 = store.create_snapshot(self.root, self.root / 'Snapshots')
+        self.assertEqual(snap2['head_event'], second['file_name'])
+
+    def test_out_of_order_event_requires_full_history(self):
+        self.event('tom.add', {'text': 'Checkpoint'})
+        store.create_snapshot(self.root, self.root / 'Snapshots')
+        historical = list((self.root / 'Events').glob('*.json'))
+        self.manual('late-discovery.json', 'tom.add', {'text': 'Earlier'}, -5,
+                    '00000000-0000-4000-8000-000000000008')
+        state, info = store.replay(self.root)
+        self.assertTrue(any('replaying full history' in w for w in info['warnings']))
+        self.assertEqual([x['text'] for x in state['top_of_mind']], ['Earlier', 'Checkpoint'])
+        historical[0].unlink()
+        with self.assertRaisesRegex(store.StoreError, 'full replay required.*historical files'):
+            store.replay(self.root)
 
     def test_snapshot_listing_missing_event_warns(self):
         state, info = store.replay(self.root)
