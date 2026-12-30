@@ -310,6 +310,19 @@ class StoreTests(unittest.TestCase):
         (self.root / 'Snapshots' / 'old.json').write_text(json.dumps(snap), encoding='utf-8')
         _, info = store.replay(self.root)
         self.assertEqual(info['snapshots_verified'], ['Snapshots/old.json'])
+        snap['state']['next_pom'] = 1
+        store.seal(snap)
+        (self.root / 'Snapshots' / 'old.json').write_text(json.dumps(snap), encoding='utf-8')
+        _, info = store.replay(self.root)
+        self.assertEqual(info['snapshots_verified'], [])
+        self.assertTrue(any('does not match' in warning for warning in info['warnings']))
+
+    def test_snapshot_page_can_contain_another_json_fence(self):
+        self.event('tom.add', {'text': 'Note\n```json\n{}\n```'})
+        snap = store.create_snapshot(self.root, self.root / 'Snapshots')
+        state, info = store.replay(self.root)
+        self.assertEqual(info['snapshots_verified'], ['Snapshots/' + snap['file_name']])
+        self.assertEqual(state['top_of_mind'][0]['text'], 'Note\n```json\n{}\n```')
 
     def test_snapshot_first_replays_new_schema_events_without_opening_history(self):
         self.manual('old.json', 'pom.create', {'title': 'Legacy'}, 1,

@@ -734,10 +734,14 @@ def load_snapshots(root, warnings):
                     if attempt == 2:
                         raise
             if path.suffix == '.md':
-                match = re.search(r'(?ms)^```json\s*\n(.*?)^```\s*$', text)
-                if not match:
+                openings = list(re.finditer(r'(?m)^```json[ \t]*\r?$', text))
+                if not openings:
                     raise Rejected('no fenced JSON snapshot')
-                snap = json.loads(match.group(1))
+                body = text[openings[-1].end():]
+                closing = re.search(r'(?m)^```[ \t]*\r?$', body)
+                if not closing:
+                    raise Rejected('unclosed fenced JSON snapshot')
+                snap = json.loads(body[:closing.start()])
             else:
                 snap = json.loads(text)
             if not isinstance(snap, dict) or snap.get('schema_version') != SCHEMA_VERSION:
