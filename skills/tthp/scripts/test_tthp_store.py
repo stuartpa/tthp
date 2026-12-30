@@ -8,6 +8,7 @@ import pathlib
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import tthp_store as store  # noqa: E402
@@ -291,14 +292,73 @@ class StoreTests(unittest.TestCase):
         _, info = store.replay(self.root)
         self.assertEqual(info['snapshots_verified'], ['Snapshots/' + snap['file_name']])
         path = pathlib.Path(snap['prepared'])
-        data = json.loads(path.read_text(encoding='utf-8'))
+        self.assertEqual(path.suffix, '.md')
+        text = path.read_text(encoding='utf-8')
+        self.assertIn('Before snapshot', text)
+        data = store.load_snapshots(self.root, [])[0][1]
         data['state']['next_pom'] = 1
-        data['state_sha256'] = store.digest(data['state'])
-        store.seal(data)
-        path.write_text(json.dumps(data), encoding='utf-8')
+        path.write_text(text.replace('"next_pom": 42', '"next_pom": 1'), encoding='utf-8')
         _, info = store.replay(self.root)
         self.assertEqual(info['snapshots_verified'], [])
-        self.assertTrue(any('does not match' in w for w in info['warnings']))
+        self.assertTrue(any('integrity check failed' in w for w in info['warnings']))
+
+    def test_legacy_json_snapshot_still_verified_by_full_replay(self):
+        state, info = store.replay(self.root)
+        snap = {'schema_version': 1, 'snapshot_id': 'old', 'created_at': store.utc_now(),
+                'included_event_ids': info['events'], 'state': state}
+        store.seal(snap)
+        (self.root / 'Snapshots' / 'old.json').write_text(json.dumps(snap), encoding='utf-8')
+        _, info = store.replay(self.root)
+        self.assertEqual(info['snapshots_verified'], ['Snapshots/old.json'])
+
+    def test_snapshot_first_replays_new_schema_events_without_opening_history(self):
+        self.manual('old.json', 'pom.create', {'title': 'Legacy'}, 1,
+                    '00000000-0000-4000-8000-000000000001')
+        self.event('tom.add', {'text': 'Before'})
+        snap = store.create_snapshot(self.root, self.root / 'Snapshots')
+        self.event('tom.add', {'text': 'After'})
+        original_read = store.read_json
+        history = set(store.load_snapshots(self.root, [])[0][1]['event_files'])
+
+        def read(path):
+            if path.relative_to(self.root).as_posix() in history:
+                raise AssertionError('snapshot history was opened')
+            return original_read(path)
+
+        with mock.patch.object(store, 'read_json', side_effect=read):
+            state, info = store.replay(self.root)
+        self.assertEqual([x['text'] for x in state['top_of_mind']], ['Before', 'After'])
+        self.assertEqual(state['poms'][0]['title'], 'Legacy')
+        self.assertEqual(info['snapshots_verified'], ['Snapshots/' + snap['file_name']])
+
+    def test_failed_open_degrades_snapshot_and_blocks_writes(self):
+        self.event('tom.add', {'text': 'Safe'})
+        store.create_snapshot(self.root, self.root / 'Snapshots')
+        event = self.event('tom.add', {'text': 'Unread'})
+        path = pathlib.Path(event['prepared'])
+        original_read = store.read_json
+
+        def read(candidate):
+            if candidate == path:
+                raise OSError('open failed')
+            return original_read(candidate)
+
+        with mock.patch.object(store, 'read_json', side_effect=read) as opening:
+            state, info = store.replay(self.root)
+            self.assertEqual(opening.call_count, 3)
+            self.assertEqual([x['text'] for x in state['top_of_mind']], ['Safe'])
+            self.assertIn('May be incomplete', store.render_page(state, info))
+            self.assertIn(path.name, store.render_page(state, info))
+            with self.assertRaisesRegex(store.StoreError, 'cannot write.*incomplete'):
+                self.event('tom.add', {'text': 'Must not write'})
+            with self.assertRaisesRegex(store.StoreError, 'cannot create snapshot'):
+                store.create_snapshot(self.root, self.root / 'Snapshots')
+        with self.assertRaisesRegex(store.StoreError, 'cannot write.*incomplete'):
+            store.create_event(self.root, 'tom.add', {'text': 'No'}, self.root / 'Events',
+                               unread_files=['Events/cloud-failure.json'])
+        state, info = store.replay(self.root)
+        self.assertEqual([x['text'] for x in state['top_of_mind']], ['Safe', 'Unread'])
+        self.assertEqual(info['unread_files'], [])
 
     def test_snapshot_listing_missing_event_warns(self):
         state, info = store.replay(self.root)

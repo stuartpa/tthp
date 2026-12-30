@@ -55,6 +55,7 @@ CLOSED_STATUS = ('adopted', 'done', 'dropped')
 SECTIONS = (('idea', 'Ideas'), ('read', 'Read'), ('pod', 'Listen/Watch'), ('memory', 'Memories'))
 PROTECTED = {'id', 'status', 'completed_on', 'archived_cycle'}
 DEFAULT_SETTINGS = {
+    'home': 'Documents/TTHP', 'excluded_paths': ['Documents/documents/Copilot/Created'],
     'time_zone': None, 'working_hours': None, 'daily_refresh': None,
     'top_of_mind_limit': 7, 'manager': None, 'key_people': [],
     'handoff_partner': None, 'handoff_partner_time_zone': None, 'handoff_channel': None,
@@ -676,16 +677,29 @@ def check_event(event):
     verify_seal(event)
 
 
-def load_events(root, warnings):
+def load_events(root, warnings, skip=(), unread=None):
     folder = pathlib.Path(root) / 'Events'
     if not folder.is_dir():
         raise StoreError(f'there is no Events folder in {root}')
     copies = {}
     for path in sorted(folder.rglob('*.json')):
         name = path.relative_to(root).as_posix()
+        if name in skip:
+            continue
         try:
-            event = read_json(path)
+            for attempt in range(3):
+                try:
+                    event = read_json(path)
+                    break
+                except OSError:
+                    if attempt == 2:
+                        raise
             check_event(event)
+        except OSError:
+            if unread is not None:
+                unread.append(name)
+            warnings.append(f'{name}: could not be opened after three attempts')
+            continue
         except (ValueError, Rejected) as exc:
             warnings.append(f'{name}: skipped, {exc}')
             continue
@@ -707,10 +721,17 @@ def load_snapshots(root, warnings):
     found = []
     if not folder.is_dir():
         return found
-    for path in sorted(folder.rglob('*.json')):
+    for path in sorted(list(folder.rglob('*.json')) + list(folder.rglob('*.md'))):
         name = path.relative_to(root).as_posix()
         try:
-            snap = read_json(path)
+            if path.suffix == '.md':
+                text = path.read_text(encoding='utf-8-sig')
+                match = re.search(r'(?ms)^```json\s*\n(.*?)^```\s*$', text)
+                if not match:
+                    raise Rejected('no fenced JSON snapshot')
+                snap = json.loads(match.group(1))
+            else:
+                snap = read_json(path)
             if not isinstance(snap, dict) or snap.get('schema_version') != SCHEMA_VERSION:
                 raise Rejected('not a schema 1 snapshot')
             verify_seal(snap)
@@ -720,24 +741,76 @@ def load_snapshots(root, warnings):
             if 'state_sha256' in snap and snap['state_sha256'] != digest(snap['state']):
                 raise Rejected('state checksum does not match')
             parse_utc(snap.get('created_at'))
-        except (ValueError, Rejected) as exc:
+        except (OSError, ValueError, Rejected) as exc:
             warnings.append(f'{name}: skipped, {exc}')
             continue
         found.append((name, snap))
     return found
 
 
-def replay(root):
+def replay(root, unread_files=()):
     """Return (state, info). Raises StoreError only when nothing can be trusted."""
     warnings = []
-    events = load_events(root, warnings)
+    unread = list(unread_files)
+    snapshots = load_snapshots(root, warnings)
+    candidates = []
+    for name, snap in snapshots:
+        manifest = snap.get('event_files')
+        try:
+            if (not verify_seal(snap) or snap.get('state_sha256') != digest(snap['state'])
+                    or not isinstance(manifest, list) or not manifest
+                    or not all(isinstance(p, str) and p.startswith('Events/') and
+                               '..' not in pathlib.PurePosixPath(p).parts for p in manifest)
+                    or len(manifest) != len(set(manifest))):
+                continue
+            check_state(snap['state'])
+            parse_utc(snap['head_timestamp'])
+            candidates.append((parse_utc(snap['head_timestamp']), snap['included_event_ids'][-1], name, snap))
+        except (KeyError, ValueError, Rejected, TypeError):
+            continue
+    selected = max(candidates, default=None)
+    skip = set(selected[3]['event_files']) if selected else set()
+    events = load_events(root, warnings, skip, unread)
+    if selected:
+        head_time, head_id, name, snap = selected
+        if any((parse_utc(e['timestamp']), e['event_id']) <= (head_time, head_id)
+               or e['event_id'] in snap['included_event_ids'] for e in events):
+            warnings.append(f'{name}: earlier or conflicting events found; replaying full history')
+            events = load_events(root, warnings, unread=unread)
+            selected = None
+    if selected:
+        state = copy.deepcopy(snap['state'])
+        processed = list(snap['included_event_ids'])
+        if unread:
+            warnings.append('may be incomplete: unread files: ' + ', '.join(sorted(set(unread))))
+            events = []
+        for event in events:
+            notes = []
+            try:
+                state = apply_event(state, event, notes)
+                warnings.extend(f"event {event['event_id']}: {note}" for note in notes)
+            except Rejected as exc:
+                state.setdefault('rejected_events', []).append(
+                    {'event_id': event['event_id'], 'operation': event['operation'], 'reason': str(exc)})
+            precondition = event.get('precondition')
+            if isinstance(precondition, dict) and precondition.get('head_event_id') not in (None, processed[-1]):
+                warnings.append(f"event {event['event_id']} was written without seeing event {processed[-1]} "
+                                '(two devices wrote at about the same time)')
+            processed.append(event['event_id'])
+        info = {'events': processed, 'head_event_id': processed[-1],
+                'head_timestamp': events[-1]['timestamp'] if events else snap['head_timestamp'],
+                'snapshots_verified': [name], 'snapshots_found': len(snapshots), 'warnings': warnings,
+                'unread_files': sorted(set(unread)), 'event_files': sorted(skip | {
+                    p.relative_to(root).as_posix() for p in (pathlib.Path(root) / 'Events').rglob('*.json')})}
+        return state, info
+    if unread:
+        raise StoreError('cannot replay without a verified snapshot; unread files: ' + ', '.join(sorted(set(unread))))
     if not events:
         raise StoreError('Events/ holds no readable events: this TTHP has not been set up')
     boots = [e for e in events if e['operation'] == 'bootstrap.initialize']
     if not boots:
         raise StoreError('Events/ holds events but no bootstrap.initialize: stop and ask the owner')
     boot = boots[0]
-    snapshots = load_snapshots(root, warnings)
     wanted = {snap['included_event_ids'][-1] for _, snap in snapshots}
     state = prepare_bootstrap(boot)
     processed, at = [boot['event_id']], {}
@@ -779,7 +852,9 @@ def replay(root):
             verified.append(name)
     head = events[-1]
     info = {'events': processed, 'head_event_id': processed[-1], 'head_timestamp': head['timestamp'],
-            'snapshots_verified': verified, 'snapshots_found': len(snapshots), 'warnings': warnings}
+            'snapshots_verified': verified, 'snapshots_found': len(snapshots), 'warnings': warnings,
+            'unread_files': [], 'event_files': sorted(
+                p.relative_to(root).as_posix() for p in (pathlib.Path(root) / 'Events').rglob('*.json'))}
     return state, info
 
 
@@ -795,6 +870,7 @@ def summary(state, info):
         'snapshots_found': info['snapshots_found'],
         'snapshots_verified': info['snapshots_verified'],
         'warnings': info['warnings'],
+        'unread_files': info['unread_files'],
         'open_priorities': len(open_priorities),
         'top_of_mind': len([t for t in state['top_of_mind'] if t.get('status') != 'done' and 'archived_cycle' not in t]),
         'timeline': len([t for t in state['timeline'] if t.get('status') != 'done' and 'archived_cycle' not in t]),
@@ -840,12 +916,14 @@ def pin_numbers(state, operation, payload):
             upcoming[family] = f'{prefix}{int(ident[len(prefix):]) + 1:04d}'
 
 
-def create_event(root, operation, payload, output, event_id=None, timestamp=None):
+def create_event(root, operation, payload, output, event_id=None, timestamp=None, unread_files=()):
     if operation == 'bootstrap.initialize':
         raise StoreError('use init to create the bootstrap')
     if not isinstance(payload, dict):
         raise StoreError('the payload must be a JSON object')
-    state, info = replay(root)
+    state, info = replay(root, unread_files)
+    if info['unread_files']:
+        raise StoreError('cannot write: read may be incomplete; unread files: ' + ', '.join(info['unread_files']))
     payload = copy.deepcopy(payload)
     pin_numbers(state, operation, payload)
     event_id = event_id or str(uuid.uuid4())
@@ -866,16 +944,27 @@ def create_event(root, operation, payload, output, event_id=None, timestamp=None
         raise StoreError(f'this change would be rejected: {exc}') from None
     path = write_new(target_path(output, 'tthp-event', event['timestamp'], event_id), event)
     return {'prepared': str(path), 'file_name': path.name, 'event_id': event_id,
-            'new_ids': new_ids(state, after), 'notes': notes}
+            'new_ids': new_ids(state, after), 'notes': notes,
+            'latest_snapshot': info['snapshots_verified'][-1] if info['snapshots_verified'] else None,
+            'head_event': path.name}
 
 
-def create_snapshot(root, output):
-    state, info = replay(root)
+def create_snapshot(root, output, unread_files=()):
+    state, info = replay(root, unread_files)
+    if info['unread_files']:
+        raise StoreError('cannot create snapshot: read may be incomplete; unread files: ' + ', '.join(info['unread_files']))
     snap = {'schema_version': SCHEMA_VERSION, 'snapshot_id': str(uuid.uuid4()), 'created_at': utc_now(),
             'source': 'full replay by tthp_store.py', 'included_event_ids': info['events'],
-            'state': state, 'state_sha256': digest(state)}
+            'state': state, 'state_sha256': digest(state), 'head_timestamp': info['head_timestamp'],
+            'event_files': info['event_files']}
     seal(snap)
-    path = write_new(target_path(output, 'tthp-snapshot', snap['created_at'], snap['snapshot_id']), snap)
+    path = target_path(output, 'tthp-snapshot', snap['created_at'], snap['snapshot_id'])
+    if pathlib.Path(output).is_dir():
+        path = path.with_suffix('.md')
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open('x', encoding='utf-8') as handle:
+        handle.write(render_page(state, info) + '\n## Snapshot data\n\n```json\n' +
+                     json.dumps(snap, ensure_ascii=False, indent=2) + '\n```\n')
     return {'prepared': str(path), 'file_name': path.name, 'snapshot_id': snap['snapshot_id'],
             'included_events': len(info['events']), 'warnings': info['warnings']}
 
@@ -1010,6 +1099,8 @@ def render_page(state, info, page=MASTER_PAGE, today=None, poms=False):
     meta = meta or {}
     cycle = page_cycle(state, page)
     out = [f'# {page} · cycle {cycle} · {day_label(today.isoformat())}', '']
+    if info.get('unread_files'):
+        out.extend(['**May be incomplete** — unread files: ' + ', '.join(info['unread_files']), ''])
     target = meta.get('countdown') if isinstance(meta.get('countdown'), dict) else None
     heading = '## Priorities'
     if target and target.get('date'):
@@ -1154,6 +1245,7 @@ def main(argv=None):
     cmd = commands.add_parser('replay', help='validate and replay all events')
     cmd.add_argument('--root', required=True)
     cmd.add_argument('--state-out', help='also write the replayed state to this new file')
+    cmd.add_argument('--unread', action='append', default=[], help='discovered file that could not be opened; repeat as needed')
     cmd = commands.add_parser('create-event', help='prepare one new event')
     cmd.add_argument('--root', required=True)
     cmd.add_argument('--operation', required=True)
@@ -1161,15 +1253,18 @@ def main(argv=None):
     cmd.add_argument('--output', required=True, help='folder (gets the standard file name) or file path')
     cmd.add_argument('--event-id')
     cmd.add_argument('--timestamp')
+    cmd.add_argument('--unread', action='append', default=[])
     cmd = commands.add_parser('create-snapshot', help='prepare a snapshot of the replayed state')
     cmd.add_argument('--root', required=True)
     cmd.add_argument('--output', required=True)
+    cmd.add_argument('--unread', action='append', default=[])
     cmd = commands.add_parser('render', help='print a Markdown view')
     cmd.add_argument('--root', required=True)
     cmd.add_argument('--page', default=MASTER_PAGE, help="'TTHP' or 'TTHP <forum>'")
     cmd.add_argument('--item', help='SL<n>, MEM<nnnn>, IDEA<nnnn>, READ<nnnn>, POD<nnnn> or a legacy POM<n>')
     cmd.add_argument('--poms', action='store_true', help='also list legacy POMs (hidden by default)')
     cmd.add_argument('--today', help='YYYY-MM-DD; defaults to today in the configured time zone')
+    cmd.add_argument('--unread', action='append', default=[])
     cmd = commands.add_parser('help', aliases=['?', 'what-can-i-say'], help='show the vocabulary (read-only)')
     cmd.add_argument('prefix', nargs='?', help='show details for one capture prefix')
     cmd = commands.add_parser('parse', help='parse a capture prefix without writing an event')
@@ -1185,17 +1280,17 @@ def main(argv=None):
         elif args.command == 'init':
             result = init(root, read_json(pathlib.Path(args.config)), args.output)
         elif args.command == 'replay':
-            state, info = replay(root)
+            state, info = replay(root, args.unread)
             if args.state_out:
                 write_new(pathlib.Path(args.state_out), state)
             result = summary(state, info)
         elif args.command == 'create-event':
             result = create_event(root, args.operation, read_json(pathlib.Path(args.payload)), args.output,
-                                  args.event_id, args.timestamp)
+                                  args.event_id, args.timestamp, args.unread)
         elif args.command == 'create-snapshot':
-            result = create_snapshot(root, args.output)
+            result = create_snapshot(root, args.output, args.unread)
         else:
-            state, info = replay(root)
+            state, info = replay(root, args.unread)
             today = as_date(args.today) if args.today else None
             if args.item:
                 sys.stdout.write(render_item(state, info, args.item))
