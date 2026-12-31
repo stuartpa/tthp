@@ -677,9 +677,12 @@ def check_event(event):
     verify_seal(event)
 
 
-def load_events(root, warnings, skip=(), unread=None, file_names=None):
+def load_events(root, warnings, skip=(), unread=None, file_names=None, encountered=None, conflicting=None,
+                allow_empty=False):
     folder = pathlib.Path(root) / 'Events'
     if not folder.is_dir():
+        if allow_empty:
+            return []
         raise StoreError(f'there is no Events folder in {root}')
     copies = {}
     for path in sorted(folder.rglob('*.json')):
@@ -704,11 +707,15 @@ def load_events(root, warnings, skip=(), unread=None, file_names=None):
             warnings.append(f'{name}: skipped, {exc}')
             continue
         copies.setdefault(event['event_id'], []).append(event)
+        if encountered is not None:
+            encountered.add(event['event_id'])
         if file_names is not None:
             file_names[event['event_id']] = name
     events = []
     for event_id, found in copies.items():
         if any(other != found[0] for other in found[1:]):
+            if conflicting is not None:
+                conflicting.add(event_id)
             warnings.append(f'event {event_id} is in {len(found)} files with different content; none of them is applied')
             continue
         if len(found) > 1:
@@ -783,11 +790,13 @@ def replay(root, unread_files=()):
             continue
     selected = max(candidates, default=None)
     skip = set(selected[3]['event_files']) if selected else set()
-    events = load_events(root, warnings, skip, unread, file_names)
+    encountered, conflicting = set(), set()
+    events = load_events(root, warnings, skip, unread, file_names, encountered, conflicting,
+                         allow_empty=bool(selected))
     if selected:
         head_time, head_id, name, snap = selected
-        if any((parse_utc(e['timestamp']), e['event_id']) <= (head_time, head_id)
-               or e['event_id'] in snap['included_event_ids'] for e in events):
+        if (set(snap['included_event_ids']) & (encountered | conflicting)
+                or any((parse_utc(e['timestamp']), e['event_id']) <= (head_time, head_id) for e in events)):
             warnings.append(f'{name}: earlier or conflicting events found; replaying full history')
             missing = [p for p in skip if not (pathlib.Path(root) / p).is_file()]
             if missing:
@@ -795,6 +804,7 @@ def replay(root, unread_files=()):
             events = load_events(root, warnings, unread=unread, file_names=file_names)
             selected = None
     if selected:
+        unread = [path for path in unread if path not in skip]
         state = copy.deepcopy(snap['state'])
         processed = list(snap['included_event_ids'])
         if unread:
@@ -944,6 +954,15 @@ def create_event(root, operation, payload, output, event_id=None, timestamp=None
         raise StoreError('cannot write: read may be incomplete; unread files: ' + ', '.join(info['unread_files']))
     payload = copy.deepcopy(payload)
     pin_numbers(state, operation, payload)
+    missing_settings = {key: copy.deepcopy(DEFAULT_SETTINGS[key]) for key in ('home', 'excluded_paths')
+                        if key not in state['settings']}
+    if missing_settings:
+        migration = {'operation': 'settings.update', 'payload': {'changes': missing_settings}}
+        if operation != 'batch':
+            payload = {'events': [migration, {'operation': operation, 'payload': payload}]}
+            operation = 'batch'
+        elif isinstance(payload.get('events'), list) and payload['events']:
+            payload['events'].insert(0, migration)
     event_id = event_id or str(uuid.uuid4())
     if event_id in info['events']:
         raise StoreError('that event_id is already used')
@@ -1232,6 +1251,8 @@ def render_item(state, info, ident):
         raise StoreError(str(exc)) from None
     label_key = {'swim_lanes': 'name', 'poms': 'title'}.get(collection, 'text')
     out = [f'# {ident} {item.get(label_key) or "?"}', '']
+    if info.get('unread_files'):
+        out.extend(['**May be incomplete** — unread files: ' + ', '.join(info['unread_files']), ''])
     skip = {'id', label_key, 'log', 'links'}
     for key, value in item.items():
         if key not in skip and value not in (None, '', []):

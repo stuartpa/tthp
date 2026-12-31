@@ -344,6 +344,74 @@ class StoreTests(unittest.TestCase):
         self.assertEqual(state['poms'][0]['title'], 'Legacy')
         self.assertEqual(info['snapshots_verified'], ['Snapshots/' + snap['file_name']])
 
+    def test_conflicting_tail_copies_of_snapshot_id_force_full_replay(self):
+        event = self.event('tom.add', {'text': 'Covered'})
+        store.create_snapshot(self.root, self.root / 'Snapshots')
+        original = json.loads(pathlib.Path(event['prepared']).read_text(encoding='utf-8'))
+        for number in (1, 2):
+            conflict = dict(original)
+            conflict['payload'] = {'text': f'Conflict {number}'}
+            store.seal(conflict)
+            (self.root / 'Events' / f'conflict-{number}.json').write_text(json.dumps(conflict), encoding='utf-8')
+        state, info = store.replay(self.root)
+        self.assertTrue(any('replaying full history' in warning for warning in info['warnings']))
+        for path in (self.root / 'Snapshots').iterdir():
+            path.unlink()
+        full_state, _ = store.replay(self.root)
+        self.assertEqual(state, full_state)
+        self.assertEqual(state['top_of_mind'], [])
+
+    def test_snapshot_only_copy_allows_empty_delta(self):
+        import shutil
+        self.event('tom.add', {'text': 'Saved'})
+        store.create_snapshot(self.root, self.root / 'Snapshots')
+        shutil.rmtree(self.root / 'Events')
+        state, info = store.replay(self.root)
+        self.assertEqual(state['top_of_mind'][0]['text'], 'Saved')
+        self.assertEqual(info['unread_files'], [])
+        (self.root / 'Events').mkdir()
+        self.assertEqual(store.replay(self.root)[0], state)
+        shutil.rmtree(self.root / 'Snapshots')
+        shutil.rmtree(self.root / 'Events')
+        with self.assertRaisesRegex(store.StoreError, 'no Events folder'):
+            store.replay(self.root)
+
+    def test_covered_unread_file_does_not_degrade_tail(self):
+        covered = self.event('tom.add', {'text': 'Covered'})
+        store.create_snapshot(self.root, self.root / 'Snapshots')
+        self.event('tom.add', {'text': 'Later'})
+        unread = ['Events/' + covered['file_name']]
+        state, info = store.replay(self.root, unread)
+        self.assertEqual([x['text'] for x in state['top_of_mind']], ['Covered', 'Later'])
+        self.assertEqual(info['unread_files'], [])
+        store.create_event(self.root, 'tom.add', {'text': 'Writable'}, self.root / 'Events', unread_files=unread)
+
+    def test_legacy_settings_migrate_only_on_accepted_write(self):
+        bootstrap_path = next((self.root / 'Events').glob('*.json'))
+        bootstrap = json.loads(bootstrap_path.read_text(encoding='utf-8'))
+        settings = bootstrap['payload']['state']['settings']
+        settings.pop('home')
+        settings.pop('excluded_paths')
+        store.seal(bootstrap)
+        bootstrap_path.write_text(json.dumps(bootstrap), encoding='utf-8')
+        original = bootstrap_path.read_bytes()
+        state, _ = store.replay(self.root)
+        self.assertNotIn('home', state['settings'])
+        self.assertNotIn('excluded_paths', state['settings'])
+        with self.assertRaises(store.StoreError):
+            self.event('item.strike', {'collection': 'hygiene', 'id': 'H1'})
+        self.assertEqual(list((self.root / 'Events').glob('*.json')), [bootstrap_path])
+        result = self.event('batch', {'events': [
+            {'operation': 'settings.update', 'payload': {'changes': {'home': 'My/Home'}}},
+            {'operation': 'idea.create', 'payload': {'text': 'Migrated'}}]})
+        saved = json.loads(pathlib.Path(result['prepared']).read_text(encoding='utf-8'))
+        self.assertEqual(saved['payload']['events'][0]['operation'], 'settings.update')
+        self.assertEqual(result['new_ids'], ['IDEA0001'])
+        state, _ = store.replay(self.root)
+        self.assertEqual(state['settings']['home'], 'My/Home')
+        self.assertEqual(state['settings']['excluded_paths'], store.DEFAULT_SETTINGS['excluded_paths'])
+        self.assertEqual(bootstrap_path.read_bytes(), original)
+
     def test_failed_open_degrades_snapshot_and_blocks_writes(self):
         self.event('tom.add', {'text': 'Safe'})
         store.create_snapshot(self.root, self.root / 'Snapshots')
@@ -372,6 +440,14 @@ class StoreTests(unittest.TestCase):
         state, info = store.replay(self.root)
         self.assertEqual([x['text'] for x in state['top_of_mind']], ['Safe', 'Unread'])
         self.assertEqual(info['unread_files'], [])
+
+    def test_item_view_shows_incomplete_banner(self):
+        self.event('idea.create', {'text': 'Saved'})
+        store.create_snapshot(self.root, self.root / 'Snapshots')
+        state, info = store.replay(self.root, ['Events/unread.json'])
+        view = store.render_item(state, info, 'IDEA0001')
+        self.assertIn('**May be incomplete**', view)
+        self.assertIn('Events/unread.json', view)
 
     def test_snapshot_filename_and_head_are_reported(self):
         first = self.event('tom.add', {'text': 'First'})
