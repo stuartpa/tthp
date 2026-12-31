@@ -725,12 +725,30 @@ def load_events(root, warnings, skip=(), unread=None, file_names=None, encounter
     return events
 
 
-def load_snapshots(root, warnings):
+def snapshot_paths(root):
     folder = pathlib.Path(root) / 'Snapshots'
-    found = []
     if not folder.is_dir():
-        return found
-    for path in sorted(list(folder.rglob('*.json')) + list(folder.rglob('*.md'))):
+        return []
+    return sorted(list(folder.rglob('*.json')) + list(folder.rglob('*.md')))
+
+
+def snapshot_filename_key(root, path):
+    match = re.fullmatch(r'tthp-snapshot-(\d{8}T\d{12}Z)-([0-9a-f]+)-'
+                         r'[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.md',
+                         path.name)
+    if not match:
+        return None
+    try:
+        timestamp = dt.datetime.strptime(match[1], '%Y%m%dT%H%M%S%fZ').replace(tzinfo=dt.timezone.utc)
+        event_id = bytes.fromhex(match[2]).decode('utf-8')
+        return timestamp, event_id, path.relative_to(root).as_posix()
+    except (ValueError, UnicodeDecodeError):
+        return None
+
+
+def load_snapshots(root, warnings, paths=None):
+    found = []
+    for path in snapshot_paths(root) if paths is None else paths:
         name = path.relative_to(root).as_posix()
         try:
             for attempt in range(3):
@@ -772,9 +790,14 @@ def replay(root, unread_files=()):
     warnings = []
     unread = list(unread_files)
     file_names = {}
-    snapshots = load_snapshots(root, warnings)
+    paths = snapshot_paths(root)
+    indexed = sorted(((snapshot_filename_key(root, path), path) for path in paths
+                      if snapshot_filename_key(root, path) is not None), reverse=True)
+    legacy = [path for path in paths if snapshot_filename_key(root, path) is None]
+    snapshots = load_snapshots(root, warnings, legacy)
     candidates = []
-    for name, snap in snapshots:
+
+    def candidate(name, snap):
         manifest = snap.get('event_files')
         try:
             if (not verify_seal(snap) or snap.get('state_sha256') != digest(snap['state'])
@@ -782,12 +805,29 @@ def replay(root, unread_files=()):
                     or not all(isinstance(p, str) and p.startswith('Events/') and
                                '..' not in pathlib.PurePosixPath(p).parts for p in manifest)
                     or len(manifest) != len(set(manifest))):
-                continue
+                return None
             check_state(snap['state'])
             parse_utc(snap['head_timestamp'])
-            candidates.append((parse_utc(snap['head_timestamp']), snap['included_event_ids'][-1], name, snap))
+            return (parse_utc(snap['head_timestamp']), snap['included_event_ids'][-1], name, snap)
         except (KeyError, ValueError, Rejected, TypeError):
-            continue
+            return None
+
+    for name, snap in snapshots:
+        item = candidate(name, snap)
+        if item:
+            candidates.append(item)
+    for key, path in indexed:
+        if candidates and key <= max(candidates)[:3]:
+            break
+        loaded = load_snapshots(root, warnings, [path])
+        snapshots.extend(loaded)
+        if loaded:
+            name, snap = loaded[0]
+            item = candidate(name, snap)
+            if item and item[:3] == key:
+                candidates.append(item)
+            elif item:
+                warnings.append(f'{name}: snapshot filename does not match its head; ignored')
     selected = max(candidates, default=None)
     skip = set(selected[3]['event_files']) if selected else set()
     encountered, conflicting = set(), set()
@@ -825,13 +865,16 @@ def replay(root, unread_files=()):
             processed.append(event['event_id'])
         info = {'events': processed, 'head_event_id': processed[-1],
                 'head_timestamp': events[-1]['timestamp'] if events else snap['head_timestamp'],
-                'snapshots_verified': [name], 'snapshots_found': len(snapshots), 'warnings': warnings,
+                'snapshots_verified': [name], 'snapshots_found': len(paths), 'warnings': warnings,
                 'head_event_file': file_names.get(processed[-1], snap.get('head_event_file')),
                 'unread_files': sorted(set(unread)), 'event_files': sorted(skip | {
                     p.relative_to(root).as_posix() for p in (pathlib.Path(root) / 'Events').rglob('*.json')})}
         return state, info
     if unread:
         raise StoreError('cannot replay without a verified snapshot; unread files: ' + ', '.join(sorted(set(unread))))
+    loaded_names = {name for name, _ in snapshots}
+    remaining = [path for _, path in indexed if path.relative_to(root).as_posix() not in loaded_names]
+    snapshots.extend(load_snapshots(root, warnings, remaining))
     if not events:
         raise StoreError('Events/ holds no readable events: this TTHP has not been set up')
     boots = [e for e in events if e['operation'] == 'bootstrap.initialize']
@@ -995,11 +1038,14 @@ def create_snapshot(root, output, unread_files=()):
             'state': state, 'state_sha256': digest(state), 'head_timestamp': info['head_timestamp'],
             'event_files': info['event_files'], 'head_event_file': info['head_event_file']}
     seal(snap)
-    path = target_path(output, 'tthp-snapshot', snap['created_at'], snap['snapshot_id'])
     if pathlib.Path(output).is_dir():
-        path = path.with_suffix('.md')
-    elif path.suffix != '.md':
-        raise StoreError('snapshot output file must have a .md extension')
+        stamp = parse_utc(snap['head_timestamp']).strftime('%Y%m%dT%H%M%S%fZ')
+        head = info['head_event_id'].encode('utf-8').hex()
+        path = pathlib.Path(output) / f"tthp-snapshot-{stamp}-{head}-{snap['snapshot_id']}.md"
+    else:
+        path = pathlib.Path(output)
+        if path.suffix != '.md':
+            raise StoreError('snapshot output file must have a .md extension')
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open('x', encoding='utf-8') as handle:
         handle.write(render_page(state, info) + '\n## Snapshot data\n\n```json\n' +

@@ -411,6 +411,26 @@ class StoreTests(unittest.TestCase):
         self.assertEqual(state['settings']['home'], 'My/Home')
         self.assertEqual(state['settings']['excluded_paths'], store.DEFAULT_SETTINGS['excluded_paths'])
         self.assertEqual(bootstrap_path.read_bytes(), original)
+        following = self.event('tom.add', {'text': 'Next'})
+        next_event = json.loads(pathlib.Path(following['prepared']).read_text(encoding='utf-8'))
+        self.assertEqual(next_event['operation'], 'tom.add')
+
+    def test_single_write_migrates_only_missing_setting(self):
+        bootstrap_path = next((self.root / 'Events').glob('*.json'))
+        bootstrap = json.loads(bootstrap_path.read_text(encoding='utf-8'))
+        settings = bootstrap['payload']['state']['settings']
+        settings['home'] = 'Existing/Home'
+        del settings['excluded_paths']
+        store.seal(bootstrap)
+        bootstrap_path.write_text(json.dumps(bootstrap), encoding='utf-8')
+        result = self.event('idea.create', {'text': 'Single'})
+        saved = json.loads(pathlib.Path(result['prepared']).read_text(encoding='utf-8'))
+        self.assertEqual(saved['operation'], 'batch')
+        self.assertEqual(saved['payload']['events'][0]['payload']['changes'],
+                         {'excluded_paths': store.DEFAULT_SETTINGS['excluded_paths']})
+        state, _ = store.replay(self.root)
+        self.assertEqual(state['settings']['home'], 'Existing/Home')
+        self.assertEqual(result['new_ids'], ['IDEA0001'])
 
     def test_failed_open_degrades_snapshot_and_blocks_writes(self):
         self.event('tom.add', {'text': 'Safe'})
@@ -458,6 +478,46 @@ class StoreTests(unittest.TestCase):
         self.assertEqual(second['head_event'], second['file_name'])
         snap2 = store.create_snapshot(self.root, self.root / 'Snapshots')
         self.assertEqual(snap2['head_event'], second['file_name'])
+
+    def test_checkpoint_discovery_is_lazy_and_falls_back(self):
+        self.event('tom.add', {'text': 'First'})
+        first = pathlib.Path(store.create_snapshot(self.root, self.root / 'Snapshots')['prepared'])
+        self.event('tom.add', {'text': 'Second'})
+        second = pathlib.Path(store.create_snapshot(self.root, self.root / 'Snapshots')['prepared'])
+        self.event('tom.add', {'text': 'Third'})
+        third = pathlib.Path(store.create_snapshot(self.root, self.root / 'Snapshots')['prepared'])
+        original_read = pathlib.Path.read_text
+        opened = []
+
+        def read(path, *args, **kwargs):
+            if path.parent == self.root / 'Snapshots':
+                opened.append(path)
+            return original_read(path, *args, **kwargs)
+
+        with mock.patch.object(pathlib.Path, 'read_text', read):
+            state, info = store.replay(self.root)
+        self.assertEqual(opened, [third])
+        self.assertEqual(info['snapshots_verified'], ['Snapshots/' + third.name])
+        self.assertEqual(len(state['top_of_mind']), 3)
+        third.write_text('broken', encoding='utf-8')
+        opened.clear()
+        with mock.patch.object(pathlib.Path, 'read_text', read):
+            state, info = store.replay(self.root)
+        self.assertEqual(opened, [third, second])
+        self.assertNotIn(first, opened)
+        self.assertEqual(info['snapshots_verified'], ['Snapshots/' + second.name])
+        self.assertEqual(len(state['top_of_mind']), 3)
+
+    def test_custom_legacy_checkpoint_keeps_latest_head_selection(self):
+        self.event('tom.add', {'text': 'First'})
+        first = pathlib.Path(store.create_snapshot(self.root, self.root / 'Snapshots')['prepared'])
+        self.event('tom.add', {'text': 'Second'})
+        custom = self.root / 'Snapshots' / 'custom.md'
+        store.create_snapshot(self.root, custom)
+        state, info = store.replay(self.root)
+        self.assertEqual(info['snapshots_verified'], ['Snapshots/custom.md'])
+        self.assertEqual(len(state['top_of_mind']), 2)
+        self.assertTrue(first.exists())
 
     def test_out_of_order_event_requires_full_history(self):
         self.event('tom.add', {'text': 'Checkpoint'})
