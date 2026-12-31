@@ -7,7 +7,7 @@ description: TTHP (Top of Mind, Timeline, Hygiene into Priorities) is a lightwei
 
 **Top of Mind, Timeline, Hygiene → Priorities** · event schema 2
 
-Plugin version: 3.1.0
+Plugin version: 3.2.0
 
 TTHP is a durable, low-ceremony way to run a job. There is one living page for everything the owner is accountable for, plus one page per recurring forum (a 1:1, a team sync, a project review). Three input sections feed one ordered list of Priorities. Finished work is struck through, never deleted, and every change is kept as history.
 
@@ -55,11 +55,13 @@ SL, MEM, IDEA, READ and POD numbers are global per collection: they only go up a
 
 ## 2. Where TTHP lives
 
-All TTHP data lives in the owner's **home folder**, in storage the owner controls and you can read and create files in, such as OneDrive, Google Drive, Dropbox or a local folder. Listing is preferred; search can be used with the limitations below.
+All TTHP data lives in the owner's **home folder**, in storage the owner controls and you can read and create files in. Prefer OneDrive cloud search and open over local Windows file access; do not try a local path when cloud retrieval works.
 
 Find the home folder in this order:
-1. A location the owner gives in this conversation, or has saved in your memory or custom instructions (for example "My TTHP folder is Documents/TTHP").
-2. Otherwise use `Documents/TTHP` in the owner's personal storage. Tell the owner this is the default and ask for another path if it is not their home.
+1. A location the owner gives in this conversation, or has saved in memory or custom instructions.
+2. The persisted `settings.home`; otherwise `Documents/TTHP` in the owner's personal OneDrive. Tell the owner this is the default and ask for another path if it is not their home.
+
+Persist `home` and `excluded_paths` in the bootstrap settings. For older histories that lack them, include a `settings.update` in the next accepted write (in the same batch); do not change old events or add keys merely by replaying them. Default `excluded_paths` to `["Documents/documents/Copilot/Created"]`. Never search or use that abandoned store; apply exclusions to every result and use the explicitly chosen home.
 
 If your file tools can only create files in one fixed folder, use that folder (or a `TTHP` folder inside it) as the home and tell the owner where it is.
 
@@ -77,13 +79,15 @@ Anything else in the home folder (older notes, Markdown pages) is not state. Lea
 ## 3. Reading the state
 
 Do this at the start of every TTHP conversation and again just before every write.
-1. Prefer listing `Events/` and `Snapshots/` completely, including every page of results and every subfolder. If either listing is unavailable, search for all `.json` files in both folders and their subfolders, including older event names, using all available pages. Read each distinct file by ID or URL and verify its path is under the home folder. Do not deduplicate different files by `event_id`: conflicting copies must be detected. If search cannot cover a folder, say which one was not checked.
-2. For search-based reads, label every state result **"may be incomplete: N events found by search"**, replacing N with the number of distinct event files found in `Events/` before validation. Include this warning with any write result too: search can miss recent files and cannot prove that IDs or the history are complete.
-3. Alternatively, for a read-only check, accept an **attached ZIP** the owner supplies as the complete set of `Events/` and `Snapshots/` for that replay. Read all JSON files in those folders and their subfolders, preserving distinct paths. If copying ZIP entries, reject absolute paths, `..` paths and links; never write outside the private working folder. State that the result covers the supplied ZIP, not necessarily the current live folder; do not combine it with partial live results or modify the archive. Do not use the ZIP as a fresh read before a live write.
-4. **If you can run Python** and copy the discovered files to a private working folder with their relative paths, run `python3 scripts/tthp_store.py replay --root <copy>`. It checks integrity, replays the supplied events and prints a summary with warnings; `render` prints a page view. Otherwise replay from the bootstrap in `(timestamp, event_id)` order, and validate snapshots against that replay, using [references/EVENTS.md](references/EVENTS.md). Never use an unverified snapshot as a substitute for missing events.
-5. If a complete live listing establishes that `Events/` is empty, offer set-up (section 7). Otherwise, **stop and tell the owner, without writing anything,** if neither listing nor search nor a readable ZIP can provide events, or if the discovered events have no `bootstrap.initialize`. An empty search does not prove a new home is empty: do not set up a bootstrap based on search alone. Ask for a complete listing or ZIP, or for the correct home.
-6. **Warn, then carry on,** when a file is unreadable or fails its integrity check (it is skipped), an event cannot be applied (it is rejected; say why), two different files share one `event_id` (neither is applied), or a snapshot disagrees with the events (it is ignored; events win). If a snapshot lists an event missing from the search results, compare its `included_event_ids` with the discovered IDs, warn which IDs are missing and that the search may be incomplete. For a listing, list again and warn if still missing; for a ZIP, warn that the supplied set is incomplete. A snapshot can only be verified against the files actually supplied, not against unseen live history.
-7. Never rebuild the state from conversation memory or from Markdown pages.
+1. Use any exact snapshot and head-event filenames from the last write result or saved memory as hints: search each exact filename first, verify its path is under the home and outside excluded paths, and open the snapshot. Then list `Snapshots/` and `Events/` completely, including all pages and subfolders, or fall back to cloud search for all `.md` and `.json` snapshots and search for all `.json` files in `Events/`, including older names. Always discover newer files too; an exact-name hit is not proof it is latest. Do not deduplicate distinct files by event ID. If search cannot cover a folder, say which one was not checked.
+2. Open files via OneDrive cloud tools. If an open fails, retry at least twice: by file ID, then by URL (use the available alternative again if one is unavailable). Record each still-unread filename. Never request a ZIP while cloud search/open works.
+3. Select the latest usable snapshot as described in [references/EVENTS.md](references/EVENTS.md). Verify the canonical JSON integrity and state digest; use a new-format checkpoint only with its event-file manifest and head timestamp. Compare the manifest against the discovered filenames, and re-list if any are missing; report files missing from the search results and block writes. Open and replay every newly discovered event after the checkpoint, including any direct read-back not yet indexed. Unexpected earlier or conflicting events require full replay, not silent omission. Old JSON snapshots without a manifest require full replay and comparison with the events.
+4. **If you can run Python**, copy the selected snapshot and newly discovered event files to a private working folder with their relative paths, then run `python3 scripts/tthp_store.py replay --root <copy>`; `render` prints the page. Pass `--unread <relative filename>` once per failed or missing file to either command. For full replay copy all events. **Without Python**, take the state and included IDs from the verified snapshot's final `Snapshot data` JSON block, validate and sort all newly discovered events by timestamp and event ID, then apply the tail using the rules in EVENTS.md; record rejected events and conflict warnings. If an event predates the head or reuses an included ID, replay the complete history from bootstrap instead. If any required file is unread, use only the checkpoint as described below. A checksum detects accidental changes, not malicious tampering or unseen history.
+5. If a verified snapshot is readable but any required later event cannot be opened, show the snapshot page labelled **"may be incomplete"**, list the unread files and do not apply later events; refuse every write until a fresh complete read succeeds. Without a usable snapshot, unread required files prevent replay and writing. Warn about invalid, rejected, duplicate or conflicting files and concurrent writes as in EVENTS.md.
+6. For search-based reads, label every state result **"may be incomplete: N events found by search"**, replacing N with the number of distinct event files found in `Events/` before validation. Include this warning with any write result too: search can miss recent files and cannot prove that IDs or the history are complete.
+7. Alternatively, for a read-only check, accept an **attached ZIP** the owner supplies as the complete set of `Events/` and `Snapshots/` for that replay. Read JSON and Markdown snapshots and JSON events, preserving distinct paths. If copying ZIP entries, reject absolute paths, `..` paths and links; never write outside the private working folder. State that the result covers the supplied ZIP, not necessarily the current live folder; do not combine it with partial live results or modify the archive. Do not use the ZIP as a fresh read before a live write.
+8. If a complete live listing establishes that `Events/` is empty, offer set-up (section 7). Otherwise stop without writing if no usable snapshot or bootstrap can be read. An empty search does not prove a new home is empty. Ask for the correct home or a complete listing only if cloud retrieval cannot establish it; a ZIP is a last-resort read-only option.
+9. Never rebuild state from conversation memory or ordinary Markdown pages; only the fenced JSON in a verified snapshot is state.
 
 ## 4. Saving a change
 
@@ -92,8 +96,9 @@ Every accepted change becomes one new event file in `Events/`.
 2. Build the event (section 5): one operation, or one `batch` when the owner accepts several changes together.
 3. **If you can run Python**, prepare the file with `python3 scripts/tthp_store.py create-event --root <copy> --operation <op> --payload <payload.json> --output <copy>/Events`. It sets the ID and timestamp, pins any new SL, MEM, IDEA, READ or POD number, adds a SHA-256 integrity block and refuses a change that would be rejected. **Otherwise** write the JSON yourself and leave out `integrity`; never make up a digest.
 4. Create the file in `Events/` under a new name, `tthp-event-<YYYYMMDDTHHMMSSZ>-<event_id>.json`. If your tool reports that the name exists or renames the file, stop: never overwrite.
-5. Verify: read the new file back by its returned ID, compare its contents with the event you created, and list or search again as in section 3. Replay that freshly discovered set with the directly read file. In search mode, include the directly read event in the replay even if search has not indexed it yet; deduplicate the same file by its file ID. Check that the event is applied exactly once and not rejected. Then reply "✅ Saved", with any new IDs and the search incompleteness warning when applicable. This verification does not prove unseen events or concurrent writes do not exist.
+5. Verify: read the new file back by its returned ID, compare its contents with the event you created, and list or search again as in section 3. Replay that freshly discovered set with the directly read file. In search mode, include the directly read event in the replay even if search has not indexed it yet; deduplicate the same file by its file ID. Check that the event is applied exactly once and not rejected.
 6. If creation, ID read-back, content comparison or replay verification fails, reply "⚠️ Not saved" and show the event JSON in a code block. Explain that an unverified file may still exist and must be checked before saving by hand or retrying. If a write was interrupted, look for its `event_id` before trying again, so nothing is saved twice.
+7. After every verified event, including bootstrap and rollover, create and read back a new Markdown snapshot (section 5). Then reply "✅ Saved" with new IDs, **latest snapshot filename** and **head event filename**, and any search incompleteness warning. If snapshot creation or read-back fails, report that the event was saved but the snapshot failed; do not retry the event. Report the latest known verified snapshot filename (or none) and the head event filename.
 
 Owner statements ("TOM: …", "strike P3") are saved straight away. Your own inferences are saved only after the owner accepts them.
 
@@ -116,7 +121,7 @@ Owner statements ("TOM: …", "strike P3") are saved straight away. Your own inf
 
 **IDs.** Priorities `P<n>`, Top of Mind `TOM<n>`, Timeline `TL<n>` and Hygiene `H<n>` take the next free number in their list. `next_sl = max(highest_allocated_sl, highest SL number) + 1`; MEM, IDEA, READ and POD follow the same rule, each with its own `highest_allocated_<mem|idea|read|pod>` (0 if absent). Allocate an SL, MEM, IDEA, READ or POD number only from a fresh read, and put the number you announce in the payload's `id`: if another device took it first, the event is rejected and you create it again rather than silently renumbering.
 
-**Snapshots** are caches, not business events. Create one as a new file in `Snapshots/` (script: `create-snapshot`) before every rollover, whenever 20 or more events have been added since the last one, or when the owner asks. Only create a snapshot from a complete live listing; if only search is available, explain that a complete history is needed and defer snapshot creation and rollover.
+**Snapshots** are caches, not business events. Create a new `tthp-snapshot-<head>-<id>.md` in `Snapshots/` (script: `create-snapshot`) after every verified write, as well as before every rollover, after 20 events, or when asked. Include the rendered page and fenced JSON with full state, processed IDs, event-file manifest, head timestamp and canonical SHA-256 integrity as in EVENTS.md. Only code may compute digests; if code cannot compute them, say the event was saved but snapshot creation failed, and do not invent one. With search-only discovery, retain the incompleteness warning; never snapshot an unread or missing file. Read back the snapshot by ID and verify its JSON before reporting its filename. Nothing is overwritten.
 
 ## 6. How a page looks
 
@@ -288,7 +293,7 @@ Suggest a rollover when more than half the Priorities are struck, a Timeline mil
 Read the owner's existing pages or lists from any notes app or document. Map them to the sections above, keeping links and strike-throughs; convert dates to `YYYY-MM-DD` (`?` when the year is unclear); show the mapping, and save it as one `batch` only after the owner approves.
 
 ### Check my TTHP
-Read again using section 3, replay from the bootstrap and report events, snapshots, warnings, rejected events and counters. Include the search incompleteness warning or ZIP scope when applicable. Never repair anything by editing or deleting files: propose a new event instead.
+Read again using section 3 and report events, snapshots, warnings, rejected events and counters. Include the search incompleteness warning or ZIP scope when applicable. Never repair anything by editing or deleting files: propose a new event instead.
 
 ### What is TTHP?
 Explain section 1 in plain words, then the current page's cadence, countdown and cycle.
@@ -298,6 +303,8 @@ Explain section 1 in plain words, then the current page's cadence, countdown and
 Settings live in the state; change them with `settings.update`.
 
 ```yaml
+home: Documents/TTHP
+excluded_paths: [Documents/documents/Copilot/Created]
 time_zone: <IANA name, e.g. America/Chicago>   # used for every date and T-n
 working_hours: <e.g. 08:00-17:00>
 daily_refresh: <e.g. 07:30, or null>

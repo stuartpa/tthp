@@ -27,6 +27,14 @@ class HostCapabilityProtocolTests(unittest.TestCase):
         self.assertIn("complete set", skill)
         self.assertIn("do not use the zip as a fresh read before a live write", skill)
 
+    def test_snapshot_first_cloud_reads_and_degraded_writes(self):
+        skill = SKILL.read_text(encoding="utf-8").lower()
+        for phrase in ("exact filename first", "by file id, then by url",
+                       "after every verified event", "latest snapshot filename",
+                       "head event filename", "refuse every write",
+                       "documents/documents/copilot/created", "--unread"):
+            self.assertIn(phrase, skill)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -60,11 +60,11 @@ An item without `page` belongs to the master page `TTHP`. The four collections a
 
 ## 3. Replay
 
-1. Read every `.json` file in `Events/` and its subfolders. Skip, with a warning, any file that is not valid JSON, is not a schema 1 or 2 event, or fails its integrity check.
+1. Discover every `.json` file in `Events/` and its subfolders. Start from the latest usable snapshot (section 5) and open only events not covered by its manifest; otherwise read every event. Skip, with a warning, any file that is not valid JSON, is not a schema 1 or 2 event, or fails its integrity check. Retry failed opens as in SKILL.md; unread files block writes.
 2. Identical copies of one `event_id` count once. Different content under one `event_id`: apply none of them, and warn.
 3. Sort by `timestamp` (compared as times, not text), then by `event_id`.
-4. The earliest `bootstrap.initialize` is the bootstrap. With no bootstrap at all, stop. Later bootstraps, and events older than the bootstrap, are rejected.
-5. Start from the bootstrap state, compute `next_sl` and `next_pom`, and set `applied_event_ids` to the bootstrap's ID.
+4. Without a usable snapshot, the earliest `bootstrap.initialize` is the bootstrap. With no bootstrap at all, stop. Later bootstraps, and events older than the bootstrap, are rejected.
+5. Start from the snapshot state and its processed IDs, or the bootstrap state, computing `next_sl` and `next_pom` and setting `applied_event_ids` to the bootstrap's ID.
 6. Apply each later event to a copy of the state. If any rule in section 4 fails, the whole event (a whole `batch` included) is rejected: the state is unchanged and `{"event_id", "operation", "reason"}` is appended to `rejected_events`. Otherwise the copy becomes the state, the counters are recomputed and the ID is appended to `applied_event_ids`.
 7. If an event's `precondition.head_event_id` is not the event processed just before it, warn that two devices wrote at about the same time; the event is still applied if it is valid.
 
@@ -120,19 +120,24 @@ Any other operation is rejected. References must exist: `swim_lane_id`, `priorit
   "schema_version": 1,
   "snapshot_id": "<uuid>",
   "created_at": "<UTC timestamp>",
-  "source": "full replay",
+  "source": "full replay by tthp_store.py",
   "included_event_ids": ["<every processed event, applied or rejected, in replay order>"],
   "state": {"<the replayed state>": "..."},
-  "state_sha256": "<optional SHA-256 of the canonical state>",
-  "integrity": {"<optional, as for events>": "..."}
+  "state_sha256": "<SHA-256 of the canonical state>",
+  "head_timestamp": "<timestamp of the last processed event>",
+  "head_event_file": "Events/<head filename>",
+  "event_files": ["Events/<each discovered file covered by this checkpoint>"],
+  "integrity": {"<as for events>": "..."}
 }
 ```
 
-File name: `tthp-snapshot-<YYYYMMDDTHHMMSSZ>-<snapshot_id>.json` in `Snapshots/`.
+File name: `tthp-snapshot-<head timestamp YYYYMMDDTHHMMSSffffffZ>-<head event ID UTF-8 hex>-<snapshot_id>.md` in `Snapshots/`. Older timestamp-only and custom filenames remain readable. The head in the filename enables lazy selection and must match the JSON. It contains a rendered page followed by `## Snapshot data` and the complete snapshot JSON in a fenced `json` block. The integrity digest covers canonical JSON, not the rendered page. Create and verify a new snapshot after each successfully verified event, as well as at the other triggers in SKILL.md.
 
-A snapshot is trusted only when it parses, its integrity and `state_sha256` (when present) match, its `included_event_ids` are exactly the first events of the replay, and its `state` equals the replayed state at its last event. Otherwise it is ignored with a warning. If it lists events missing from `Events/`, list the folder again if possible; otherwise warn which IDs are missing from the search results or supplied ZIP. Search may be incomplete or files may have been removed. Verification covers only the supplied files, not unseen live history.
+A new-format snapshot is usable as a checkpoint when it parses, its required integrity and `state_sha256` match, the state is valid, and its manifest and head timestamp are present. Choose the latest by `(head_timestamp, last included event_id)`. Discover files before using it: if a manifest file is missing, re-list, then report it as unread and block writes. Open every discovered file not in the manifest; if any precedes the checkpoint or duplicates an included event ID, obtain all historical files and replay from the bootstrap instead. Compare a snapshot against full replay when doing a full audit. Legacy `.json` snapshots remain readable; without the new manifest and head timestamp, verify them against a full replay as before: their IDs must be the exact processed prefix and their state must match at the last ID. Warn and ignore mismatches.
 
-**Replaying by hand:** replay from the bootstrap following section 3, validating snapshots against that replay rather than using an unverified snapshot to fill gaps.
+For cloud reads, prefer OneDrive and search the last known snapshot and head-event exact filenames first, then discover all snapshot and event files under the configured home, excluding configured paths. Retry failed opens by ID and then URL, and record files still unread. Without Python, verify the checkpoint JSON and state digests with available code, start from its state and included IDs, then validate, sort and apply the event tail according to sections 1–4; use full bootstrap replay for earlier or conflicting events. Follow the degraded-read rules below if any required file remains unread.
+
+The checkpoint relies on the append-only history and the completeness of discovery at its creation and at the current read. SHA-256 detects accidental changes but does not authenticate a snapshot or prove the history was complete; search can miss files. If a later file cannot be opened, show only the checkpoint state as **may be incomplete**, list unread filenames and block writes until a fresh complete read succeeds. Pass each unavailable file as `--unread <relative filename>` to the helper. Without a usable checkpoint, unread required files prevent replay.
 
 ## 6. Two devices and conflicts
 
