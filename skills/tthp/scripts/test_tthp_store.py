@@ -302,6 +302,65 @@ class StoreTests(unittest.TestCase):
         self.assertEqual(info['snapshots_verified'], [])
         self.assertTrue(any('integrity check failed' in w for w in info['warnings']))
 
+    def test_batch_snapshot_backfills_and_tail_matches_full_replay(self):
+        self.assertEqual(list((self.root / 'Snapshots').iterdir()), [])
+        self.event('batch', {'events': [
+            {'operation': 'tom.add', 'payload': {'text': 'First'}},
+            {'operation': 'tom.add', 'payload': {'text': 'Second'}}]})
+        expected, expected_info = store.replay(self.root)
+        snap = store.create_snapshot(self.root, self.root / 'Snapshots')
+        saved = store.load_snapshots(self.root, [])[0][1]
+        self.assertTrue(store.verify_seal(saved))
+        self.assertEqual(saved['state'], expected)
+        self.assertEqual(saved['state_sha256'], store.digest(expected))
+        self.assertEqual(saved['event_files'], expected_info['event_files'])
+        self.assertEqual(saved['head_timestamp'], expected_info['head_timestamp'])
+        self.event('tom.add', {'text': 'Tail'})
+        checkpoint_state, info = store.replay(self.root)
+        self.assertEqual(info['snapshots_verified'], ['Snapshots/' + snap['file_name']])
+        pathlib.Path(snap['prepared']).unlink()
+        full_state, _ = store.replay(self.root)
+        self.assertEqual(checkpoint_state, full_state)
+
+    def test_snapshot_with_wrong_state_digest_falls_back_to_full_replay(self):
+        self.event('tom.add', {'text': 'Valid history'})
+        expected, _ = store.replay(self.root)
+        snap = store.create_snapshot(self.root, self.root / 'Snapshots')
+        path = pathlib.Path(snap['prepared'])
+        text = path.read_text(encoding='utf-8')
+        saved = store.load_snapshots(self.root, [])[0][1]
+        saved['state_sha256'] = '0' * 64
+        store.seal(saved)
+        path.write_text(text[:text.rfind('```json')] + '```json\n' +
+                        json.dumps(saved) + '\n```\n', encoding='utf-8')
+        state, info = store.replay(self.root)
+        self.assertEqual(state, expected)
+        self.assertEqual(info['snapshots_verified'], [])
+        self.assertTrue(any('state checksum does not match' in w for w in info['warnings']))
+
+    def test_missing_manifest_file_degrades_and_blocks_writes(self):
+        store.create_snapshot(self.root, self.root / 'Snapshots')
+        missing = ['Events/' + next((self.root / 'Events').iterdir()).name]
+        state, info = store.replay(self.root, missing_files=missing)
+        self.assertEqual(state['owner'], 'Alex Example')
+        self.assertEqual(info['unread_files'], missing)
+        self.assertTrue(any('may be incomplete' in w for w in info['warnings']))
+        with self.assertRaisesRegex(store.StoreError, 'cannot write'):
+            store.create_event(self.root, 'tom.add', {'text': 'No'}, self.root / 'Events', missing_files=missing)
+        with self.assertRaisesRegex(store.StoreError, 'cannot create snapshot'):
+            store.create_snapshot(self.root, self.root / 'Snapshots', missing_files=missing)
+
+    def test_newer_event_schema_degrades_to_snapshot_and_blocks_writes(self):
+        self.event('tom.add', {'text': 'Covered'})
+        store.create_snapshot(self.root, self.root / 'Snapshots')
+        self.manual('future.json', 'tom.add', {'text': 'Unknown'}, 1,
+                    '00000000-0000-4000-8000-000000000099', schema=3)
+        state, info = store.replay(self.root)
+        self.assertEqual([item['text'] for item in state['top_of_mind']], ['Covered'])
+        self.assertEqual(info['unread_files'], ['Events/future.json'])
+        with self.assertRaisesRegex(store.StoreError, 'cannot write'):
+            self.event('tom.add', {'text': 'No'})
+
     def test_legacy_json_snapshot_still_verified_by_full_replay(self):
         state, info = store.replay(self.root)
         snap = {'schema_version': 1, 'snapshot_id': 'old', 'created_at': store.utc_now(),

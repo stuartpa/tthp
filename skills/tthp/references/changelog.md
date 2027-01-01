@@ -1,5 +1,10 @@
 # Changelog
 
+## 3.2.1 - 2027-01-01
+
+- Backfill a verified checkpoint after each accepted batch, offer to save one after a complete read-only replay, and stop on snapshot conflicts or renames.
+- Treat unsupported newer event schemas and missing manifest files as incomplete reads, preserving the verified checkpoint and blocking writes.
+
 ## 3.2.0 - 2026-12-30
 
 - Save a verified Markdown snapshot after every successful write, with a rendered page and canonical JSON integrity, while retaining legacy JSON snapshot and schema 1/2 event compatibility.

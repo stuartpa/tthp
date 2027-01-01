@@ -1,7 +1,7 @@
 # Flat key: value only (see copilot-plugins-factory/scripts/manifest.py).
 name: tthp
 display_name: TTHP
-version: 3.2.0
+version: 3.2.1
 skill_dir: skills/tthp
 repo: stuartpa/tthp
 description: Run a job with Top of Mind, Timeline and Hygiene into Priorities, with append-only history in a folder you own.
