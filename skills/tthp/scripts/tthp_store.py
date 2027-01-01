@@ -1375,7 +1375,7 @@ def main(argv=None):
     cmd = commands.add_parser('render', help='print a Markdown view')
     cmd.add_argument('--root', required=True)
     cmd.add_argument('--page', default=MASTER_PAGE, help="'TTHP' or 'TTHP <forum>'")
-    cmd.add_argument('--item', help='SL<n>, MEM<nnnn>, IDEA<nnnn>, READ<nnnn>, POD<nnnn> or a legacy POM<n>')
+    cmd.add_argument('--item', help='HY<n>, SL<n>, MEM<nnnn>, IDEA<nnnn>, READ<nnnn>, POD<nnnn> or a legacy POM<n>')
     cmd.add_argument('--poms', action='store_true', help='also list legacy POMs (hidden by default)')
     cmd.add_argument('--today', help='YYYY-MM-DD; defaults to today in the configured time zone')
     cmd.add_argument('--unread', action='append', default=[])

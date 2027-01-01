@@ -18,6 +18,8 @@ Your TTHP data lives in your own folder (Events/ and Snapshots/) and is not part
 
 Say **TTHP help** or **what can I say?** to see the full command vocabulary. Capture items with **TOM: …**, **TL: date | text**, **HY: … | cadence**, **P: …**, **SL: …**, **MEM: …**, **IDEA: …**, **READ: note URL** or **POD: note URL**. See [SKILL.md](skills/tthp/SKILL.md) and the [machine-readable vocabulary](skills/tthp/references/vocabulary.json).
 
+Hygiene IDs use **HY1**, **HY2**, and so on. Older **H1**-style references still work; `H:` is not a capture prefix.
+
 ## Develop
 
 ```

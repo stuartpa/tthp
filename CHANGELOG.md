@@ -1,5 +1,10 @@
 # Changelog
 
+## 3.3.0 - 2027-01-01
+
+- Use `HY<n>` for Hygiene IDs, retaining numbering and accepting legacy `H<n>` references without rewriting historical events or snapshots.
+- Keep `HY:` as the Hygiene capture prefix; redirect `H:` without creating an item.
+
 ## 3.2.0 - 2026-12-30
 
 - Save a verified Markdown snapshot after every successful write, with a rendered page and canonical JSON integrity, while retaining legacy JSON snapshot and schema 1/2 event compatibility.

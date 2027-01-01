@@ -342,6 +342,14 @@ class StoreTests(unittest.TestCase):
         self.assertEqual(state['hygiene'][0]['id'], 'HY1')
         self.assertEqual(self.event('hygiene.add', {'text': 'Next'})['new_ids'], ['HY2'])
 
+    def test_legacy_hygiene_numbering_continues_after_gaps(self):
+        boot_path = next((self.root / 'Events').glob('*.json'))
+        boot = json.loads(boot_path.read_text(encoding='utf-8'))
+        boot['payload']['state']['hygiene'][0]['id'] = 'H4'
+        store.seal(boot)
+        boot_path.write_text(json.dumps(boot), encoding='utf-8')
+        self.assertEqual(self.event('hygiene.add', {'text': 'Next'})['new_ids'], ['HY5'])
+
     def test_h_prefix_redirects_without_capture(self):
         with self.assertRaisesRegex(store.StoreError, 'Hygiene uses HY:'):
             store.parse_command('H: something')
