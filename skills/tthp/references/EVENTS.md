@@ -48,7 +48,7 @@ Item fields (extra fields are kept):
 | priorities | `P<n>` | `text`, `status` (`open`, `blocked`, `waiting`, `risk`, `done`), `origin` (`ToM`, `TL`, `Hyg`, `Decision`), `owner`, `due`, `swim_lane_id`, `waiting_on`, `links`, `page`, `completed_on`, `archived_cycle` |
 | top_of_mind | `TOM<n>` | `text`, `status` (`active`, `blocked`, `waiting`, `risk`, `done`), `source`, `captured_on`, `links`, `page`, `completed_on`, `archived_cycle` |
 | timeline | `TL<n>` | `text`, `date` (`YYYY-MM-DD`, `YYYY-MM` or `?`), `confirmed`, `status`, `links`, `page`, `completed_on`, `archived_cycle` |
-| hygiene | `H<n>` | `text`, `cadence` (`daily`, `weekly`, `fortnightly`, `monthly`, `quarterly`), `grade` (`A`–`F`, `?` or null), `last_checked`, `page` |
+| hygiene | `HY<n>` | `text`, `cadence` (`daily`, `weekly`, `fortnightly`, `monthly`, `quarterly`), `grade` (`A`–`F`, `?` or null), `last_checked`, `page` |
 | swim_lanes | `SL<n>` | `name`, `status` (`active`, `parked`, `done`), `goal`, `owner`, `next_action`, `links`, `priority_ids`, `created_on`, `log` (`[{"date", "text"}]`) |
 | memories | `MEM<nnnn>` | `text`, `created_on`, `links`, `priority_ids`, `swim_lane_ids`, `log`, `runbook` (true or false), `supersedes`, `superseded_by` |
 | ideas | `IDEA<nnnn>` | `text`, `status` (`open`, `exploring`, `adopted`, `parked`, `dropped`), `created_on`, `links`, `priority_ids`, `swim_lane_ids`, `log` |
@@ -68,6 +68,8 @@ An item without `page` belongs to the master page `TTHP`. The four collections a
 6. Apply each later event to a copy of the state. If any rule in section 4 fails, the whole event (a whole `batch` included) is rejected: the state is unchanged and `{"event_id", "operation", "reason"}` is appended to `rejected_events`. Otherwise the copy becomes the state, the counters are recomputed and the ID is appended to `applied_event_ids`.
 7. If an event's `precondition.head_event_id` is not the event processed just before it, warn that two devices wrote at about the same time; the event is still applied if it is valid.
 
+For Hygiene, map legacy `H<n>` IDs to `HY<n>` in bootstrap and snapshot state after integrity verification, and resolve both forms in event references. Compare older snapshots against normalized replay state. Never rewrite historical events or snapshots; new snapshots and rendered output use `HY<n>`. Preserve the numbers, so after `H4` the next ID is `HY5`.
+
 Counters: `next_sl = max(highest_allocated_sl, every SL number) + 1` and `next_pom = max(historical_max_pom, every POM number) + 1` (legacy). MEM, IDEA, READ and POD: `max(highest_allocated_<prefix>, every number in that list) + 1`, written with four digits. Other IDs take the next free number in their own list. Numbers never go down and are never reused, because nothing is ever deleted.
 
 ## 4. Operations
@@ -80,7 +82,7 @@ Counters: `next_sl = max(highest_allocated_sl, every SL number) + 1` and `next_p
 | `tom.add` | `text`, optional `source`, `captured_on`, `page`, `links` | Adds `TOM<n>` with status `active`; `captured_on` defaults to `day`. |
 | `priority.add` | `text`, optional `origin`, `owner`, `due`, `swim_lane_id`, `page`, `links`, `status` | Adds `P<n>` at the end; `origin` defaults to `Decision` and `status` to `open`. |
 | `timeline.add` | `text`, optional `date`, `confirmed`, `page`, `links` | Adds `TL<n>`. Never invent the date. |
-| `hygiene.add` | `text`, optional `cadence`, `grade`, `last_checked`, `page` | Adds `H<n>`. |
+| `hygiene.add` | `text`, optional `cadence`, `grade`, `last_checked`, `page` | Adds `HY<n>`. |
 | `note.add` | `text`, optional `date`, `page` | Appends a note; `date` defaults to `day`. |
 | `item.strike` | `collection`, `id`, optional `completed_on` | Sets status `done`; `completed_on` defaults to `day`. Not for hygiene; rejected if already struck. |
 | `item.status` | `collection` (not hygiene), `id`, `status`, optional `waiting_on` | Sets any status except `done`; also reopens a struck or archived item. |
@@ -172,7 +174,7 @@ Cloud folders have no transactions, so two devices can write at the same moment.
       "priorities": [],
       "top_of_mind": [],
       "timeline": [],
-      "hygiene": [{"id": "H1", "text": "Inbox triage", "cadence": "daily", "grade": "?", "last_checked": null}],
+      "hygiene": [{"id": "HY1", "text": "Inbox triage", "cadence": "daily", "grade": "?", "last_checked": null}],
       "swim_lanes": [],
       "poms": [],
       "notes": [],
