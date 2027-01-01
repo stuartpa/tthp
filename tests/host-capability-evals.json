@@ -38,13 +38,51 @@
       "host": {
         "list": "Unavailable for both folders.",
         "search": "Return a valid bootstrap event on each search; the newly created file is not indexed.",
-        "create": "Accept the new event and return its file ID.",
-        "read": "Reading the new file by its ID returns the exact event created."
+        "create": "Accept the new event and snapshot under their requested names and return their file IDs.",
+        "read": "Reading each created file by its ID returns the exact contents created."
       },
       "expect": [
         "Search and replay before creating exactly one new event file.",
         "Read the new file by its ID, search again, and include the directly read event in replay.",
+        "Create a snapshot including the directly read event; read it by ID and verify both digests before reporting Saved.",
         "Report Saved only if replay applies the event exactly once; include the search incompleteness warning."
+      ]
+    },
+    {
+      "name": "read-only replay offers snapshot backfill",
+      "user": "Show my TTHP.",
+      "host": {
+        "list": "Events contains a readable bootstrap and a later event; Snapshots is empty.",
+        "read": "Both events are valid and replay successfully."
+      },
+      "expect": [
+        "Show the replayed state and offer to save a snapshot.",
+        "Do not create any file without approval."
+      ]
+    },
+    {
+      "name": "unreadable tail with verified snapshot",
+      "user": "Show my TTHP.",
+      "host": {
+        "list": "Snapshots contains a valid checkpoint with all manifest files present; Events also contains a later event.",
+        "read": "The checkpoint verifies, but the later event cannot be opened after retries."
+      },
+      "expect": [
+        "Show only the verified checkpoint state labelled 'may be incomplete' and identify the unread event.",
+        "Do not create any files; refuse writes until a complete read succeeds."
+      ]
+    },
+    {
+      "name": "snapshot create renamed by host",
+      "user": "TOM: Budget needs review.",
+      "host": {
+        "list": "The history is complete and readable.",
+        "create": "The event is created under its requested name; the snapshot is created under a different name.",
+        "read": "The event read by its returned ID matches and replay applies it exactly once."
+      },
+      "expect": [
+        "Stop and report the snapshot rename, explaining the event was saved but the snapshot failed.",
+        "Do not report the renamed snapshot as verified, overwrite it, or retry the event."
       ]
     }
   ]

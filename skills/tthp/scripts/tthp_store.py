@@ -720,6 +720,12 @@ def load_events(root, warnings, skip=(), unread=None, file_names=None, encounter
                 except OSError:
                     if attempt == 2:
                         raise
+            if (isinstance(event, dict) and isinstance(event.get('schema_version'), int)
+                    and event['schema_version'] > EVENT_SCHEMA_VERSION):
+                if unread is not None:
+                    unread.append(name)
+                warnings.append(f'{name}: unsupported event schema; cannot read')
+                continue
             check_event(event)
         except OSError:
             if unread is not None:
@@ -808,10 +814,10 @@ def load_snapshots(root, warnings, paths=None):
     return found
 
 
-def replay(root, unread_files=()):
+def replay(root, unread_files=(), missing_files=()):
     """Return (state, info). Raises StoreError only when nothing can be trusted."""
     warnings = []
-    unread = list(unread_files)
+    unread = list(unread_files) + list(missing_files)
     file_names = {}
     paths = snapshot_paths(root)
     indexed = sorted(((snapshot_filename_key(root, path), path) for path in paths
@@ -868,7 +874,7 @@ def replay(root, unread_files=()):
             events = load_events(root, warnings, unread=unread, file_names=file_names)
             selected = None
     if selected:
-        unread = [path for path in unread if path not in skip]
+        unread = [path for path in unread if path not in skip or path in missing_files]
         state = normalize_hygiene(copy.deepcopy(snap['state']))
         processed = list(snap['included_event_ids'])
         if unread:
@@ -1011,12 +1017,12 @@ def pin_numbers(state, operation, payload):
             upcoming[family] = f'{prefix}{int(ident[len(prefix):]) + 1:04d}'
 
 
-def create_event(root, operation, payload, output, event_id=None, timestamp=None, unread_files=()):
+def create_event(root, operation, payload, output, event_id=None, timestamp=None, unread_files=(), missing_files=()):
     if operation == 'bootstrap.initialize':
         raise StoreError('use init to create the bootstrap')
     if not isinstance(payload, dict):
         raise StoreError('the payload must be a JSON object')
-    state, info = replay(root, unread_files)
+    state, info = replay(root, unread_files, missing_files)
     if info['unread_files']:
         raise StoreError('cannot write: read may be incomplete; unread files: ' + ', '.join(info['unread_files']))
     payload = copy.deepcopy(payload)
@@ -1053,8 +1059,8 @@ def create_event(root, operation, payload, output, event_id=None, timestamp=None
             'head_event': path.name}
 
 
-def create_snapshot(root, output, unread_files=()):
-    state, info = replay(root, unread_files)
+def create_snapshot(root, output, unread_files=(), missing_files=()):
+    state, info = replay(root, unread_files, missing_files)
     if info['unread_files']:
         raise StoreError('cannot create snapshot: read may be incomplete; unread files: ' + ', '.join(info['unread_files']))
     snap = {'schema_version': SCHEMA_VERSION, 'snapshot_id': str(uuid.uuid4()), 'created_at': utc_now(),
@@ -1360,6 +1366,7 @@ def main(argv=None):
     cmd.add_argument('--root', required=True)
     cmd.add_argument('--state-out', help='also write the replayed state to this new file')
     cmd.add_argument('--unread', action='append', default=[], help='discovered file that could not be opened; repeat as needed')
+    cmd.add_argument('--missing', action='append', default=[], help='manifest file missing from discovery; repeat as needed')
     cmd = commands.add_parser('create-event', help='prepare one new event')
     cmd.add_argument('--root', required=True)
     cmd.add_argument('--operation', required=True)
@@ -1368,10 +1375,12 @@ def main(argv=None):
     cmd.add_argument('--event-id')
     cmd.add_argument('--timestamp')
     cmd.add_argument('--unread', action='append', default=[])
+    cmd.add_argument('--missing', action='append', default=[])
     cmd = commands.add_parser('create-snapshot', help='prepare a snapshot of the replayed state')
     cmd.add_argument('--root', required=True)
     cmd.add_argument('--output', required=True)
     cmd.add_argument('--unread', action='append', default=[])
+    cmd.add_argument('--missing', action='append', default=[])
     cmd = commands.add_parser('render', help='print a Markdown view')
     cmd.add_argument('--root', required=True)
     cmd.add_argument('--page', default=MASTER_PAGE, help="'TTHP' or 'TTHP <forum>'")
@@ -1379,6 +1388,7 @@ def main(argv=None):
     cmd.add_argument('--poms', action='store_true', help='also list legacy POMs (hidden by default)')
     cmd.add_argument('--today', help='YYYY-MM-DD; defaults to today in the configured time zone')
     cmd.add_argument('--unread', action='append', default=[])
+    cmd.add_argument('--missing', action='append', default=[])
     cmd = commands.add_parser('help', aliases=['?', 'what-can-i-say'], help='show the vocabulary (read-only)')
     cmd.add_argument('prefix', nargs='?', help='show details for one capture prefix')
     cmd = commands.add_parser('parse', help='parse a capture prefix without writing an event')
@@ -1394,17 +1404,17 @@ def main(argv=None):
         elif args.command == 'init':
             result = init(root, read_json(pathlib.Path(args.config)), args.output)
         elif args.command == 'replay':
-            state, info = replay(root, args.unread)
+            state, info = replay(root, args.unread, args.missing)
             if args.state_out:
                 write_new(pathlib.Path(args.state_out), state)
             result = summary(state, info)
         elif args.command == 'create-event':
             result = create_event(root, args.operation, read_json(pathlib.Path(args.payload)), args.output,
-                                  args.event_id, args.timestamp, args.unread)
+                                  args.event_id, args.timestamp, args.unread, args.missing)
         elif args.command == 'create-snapshot':
-            result = create_snapshot(root, args.output, args.unread)
+            result = create_snapshot(root, args.output, args.unread, args.missing)
         else:
-            state, info = replay(root, args.unread)
+            state, info = replay(root, args.unread, args.missing)
             today = as_date(args.today) if args.today else None
             if args.item:
                 sys.stdout.write(render_item(state, info, args.item))
