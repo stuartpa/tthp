@@ -1,9 +1,14 @@
 # Changelog
 
-## 3.2.1 - 2027-01-01
+## 3.3.1 - 2027-01-01
 
 - Backfill a verified checkpoint after each accepted batch, offer to save one after a complete read-only replay, and stop on snapshot conflicts or renames.
 - Treat unsupported newer event schemas and missing manifest files as incomplete reads, preserving the verified checkpoint and blocking writes.
+
+## 3.3.0 - 2027-01-01
+
+- Use `HY<n>` for Hygiene IDs, retaining numbering and accepting legacy `H<n>` references without rewriting historical events or snapshots.
+- Keep `HY:` as the Hygiene capture prefix; redirect `H:` without creating an item.
 
 ## 3.2.0 - 2026-12-30
 

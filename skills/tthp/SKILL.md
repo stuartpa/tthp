@@ -7,7 +7,7 @@ description: TTHP (Top of Mind, Timeline, Hygiene into Priorities) is a lightwei
 
 **Top of Mind, Timeline, Hygiene → Priorities** · event schema 2
 
-Plugin version: 3.2.1
+Plugin version: 3.3.1
 
 TTHP is a durable, low-ceremony way to run a job. There is one living page for everything the owner is accountable for, plus one page per recurring forum (a 1:1, a team sync, a project review). Three input sections feed one ordered list of Priorities. Finished work is struck through, never deleted, and every change is kept as history.
 
@@ -120,7 +120,7 @@ Owner statements ("TOM: …", "strike P3") are saved straight away. Your own inf
 - Optional fields: `precondition` (`{"head_event_id": "<newest event you read>"}`) and `integrity` (only ever written by the script).
 - Operations: `tom.add`, `priority.add`, `timeline.add`, `hygiene.add`, `note.add`, `item.strike`, `item.status`, `item.update`, `hygiene.grade`, `priority.reorder`, `swim_lane.create`, `swim_lane.update`, `swim_lane.log`, `memory.create`, `memory.update`, `memory.log`, `idea.create`, `idea.update`, `idea.log`, `read.create`, `read.update`, `read.log`, `pod.create`, `pod.update`, `pod.log`, `page.create`, `page.update`, `page.rollover`, `settings.update` and `batch`, plus exactly one `bootstrap.initialize` per TTHP. Read [references/EVENTS.md](references/EVENTS.md) for every payload and rule before writing.
 
-**IDs.** Priorities `P<n>`, Top of Mind `TOM<n>`, Timeline `TL<n>` and Hygiene `H<n>` take the next free number in their list. `next_sl = max(highest_allocated_sl, highest SL number) + 1`; MEM, IDEA, READ and POD follow the same rule, each with its own `highest_allocated_<mem|idea|read|pod>` (0 if absent). Allocate an SL, MEM, IDEA, READ or POD number only from a fresh read, and put the number you announce in the payload's `id`: if another device took it first, the event is rejected and you create it again rather than silently renumbering.
+**IDs.** Priorities `P<n>`, Top of Mind `TOM<n>`, Timeline `TL<n>` and Hygiene `HY<n>` take the next free number in their list. Treat legacy Hygiene `H<n>` IDs as `HY<n>` during replay and when resolving references; always display `HY<n>`, and continue the existing numbering. Never rewrite historical events. `next_sl = max(highest_allocated_sl, highest SL number) + 1`; MEM, IDEA, READ and POD follow the same rule, each with its own `highest_allocated_<mem|idea|read|pod>` (0 if absent). Allocate an SL, MEM, IDEA, READ or POD number only from a fresh read, and put the number you announce in the payload's `id`: if another device took it first, the event is rejected and you create it again rather than silently renumbering.
 
 **Snapshots** are caches, not business events. Create one new `tthp-snapshot-<head>-<id>.md` in `Snapshots/` (script: `create-snapshot`) after each verified event, including one event containing a batch; this also backfills an empty or outdated folder. One per accepted batch is enough; additionally save one before rollover when needed for its reference, or on owner request. Include the rendered page and fenced JSON with full state, processed IDs, event-file manifest, head timestamp and canonical SHA-256 integrity as in EVENTS.md. Only code may compute digests; if code cannot compute them, say the event was saved but snapshot creation failed, and do not invent one. With search-only discovery, retain the incompleteness warning; never snapshot an unread or missing file. Read back the snapshot by ID and verify its JSON before reporting its filename. Nothing is overwritten.
 
@@ -142,7 +142,7 @@ Sections always appear in this order: Priorities, Top of Mind, Timeline, Hygiene
 - 2027-01-16 Sat — TL5 Release review · T-12
 
 ## Hygiene
-- H2 Inbox triage — cadence: daily — grade: B — last: 2027-01-03
+- HY2 Inbox triage — cadence: daily — grade: B — last: 2027-01-03
 
 ## Swim Lanes
 - SL3 Data migration — active — next: dry run on staging
@@ -196,6 +196,8 @@ The complete command vocabulary is in [references/vocabulary.json](references/vo
 
 Colon captures are owner wording and are saved straight away. Keep the entire left-side item text, including commas. `TL:` requires date and text separated by `|`; `HY:` accepts an optional cadence after `|`. `READ:` and `POD:` require the URL at the end; save the owner's note and URL, not linked content, and keep the title `?` unless verified. For `MEM:`, save the owner's supplied wording; if asked to summarize a session yourself, show the proposal and save only after acceptance.
 
+`H:` is not a capture prefix: do not create an item, and briefly reply that Hygiene uses `HY:`.
+
 Natural-language aliases including "add priority", "new swim lane", `log SL…`, "strike" and "done" remain supported. POM is retired: `POM:`, "new POM" and `log POM…` do not create events; point the owner to `MEM:` instead.
 
 <!-- BEGIN GENERATED VOCABULARY -->
@@ -208,10 +210,10 @@ Natural-language aliases including "add priority", "new swim lane", `log SL…`,
 - **add to timeline** — add <text> to timeline on <date>; ID: `TL<n>`. Example: `Add Release review to timeline on 2027-01-16`. **supported**.
 
 ### Hygiene
-- **HY:** — HY: <text> | <cadence> (cadence optional); ID: `H<n>`. Operation: `hygiene.add`. Example: `HY: Inbox triage | weekly`. **supported**.
-- **add to hygiene** — add <text> to hygiene, <cadence>; ID: `H<n>`. Example: `Add Inbox triage to hygiene, weekly`. **supported**.
+- **HY:** — HY: <text> | <cadence> (cadence optional); ID: `HY<n>`. Operation: `hygiene.add`. Example: `HY: Inbox triage | weekly`. **supported**.
+- **add to hygiene** — add <text> to hygiene, <cadence>; ID: `HY<n>`. Example: `Add Inbox triage to hygiene, weekly`. **supported**.
 - **what's stinking?** — what's stinking?; ID: `none`. Example: `What's stinking?`. **supported**.
-- **grade** — grade <item or ID> <A-F or ?>; ID: `existing H<n>`. Example: `Grade Inbox triage B`. **supported**.
+- **grade** — grade <item or ID> <A-F or ?>; ID: `existing HY<n>`. Example: `Grade Inbox triage B`. **supported**.
 
 ### Priorities
 - **P:** — P: <text>; ID: `P<n>`. Operation: `priority.add`. Example: `P: Finish the design review`. **supported**.
