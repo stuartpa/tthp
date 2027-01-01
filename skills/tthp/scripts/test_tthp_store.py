@@ -44,7 +44,7 @@ class StoreTests(unittest.TestCase):
         self.assertEqual((state['next_sl'], state['next_pom']), (3, 42))
         self.assertEqual(state['settings']['home'], 'Documents/TTHP')
         self.assertEqual(state['settings']['excluded_paths'], ['Documents/documents/Copilot/Created'])
-        self.assertEqual(state['hygiene'][0]['id'], 'H1')
+        self.assertEqual(state['hygiene'][0]['id'], 'HY1')
         self.assertEqual(state['pages'][0]['name'], 'TTHP Weekly sync')
         self.assertEqual(info['warnings'], [])
 
@@ -287,6 +287,64 @@ class StoreTests(unittest.TestCase):
         state, _ = store.replay(self.root)
         self.assertEqual(state['hygiene'][0]['grade'], 'B')
         self.assertEqual(state['hygiene'][0]['last_checked'], self.clock.date().isoformat())
+
+    def test_legacy_hygiene_replays_and_snapshots_as_hy(self):
+        boot_path = next((self.root / 'Events').glob('*.json'))
+        boot = json.loads(boot_path.read_text(encoding='utf-8'))
+        boot['payload']['state']['hygiene'][0]['id'] = 'H1'
+        store.seal(boot)
+        boot_path.write_text(json.dumps(boot), encoding='utf-8')
+        self.manual('legacy-add.json', 'hygiene.add', {'id': 'H2', 'text': 'Old'}, 1,
+                    '00000000-0000-4000-8000-000000000001')
+        self.manual('legacy-grade.json', 'hygiene.grade', {'id': 'H2', 'grade': 'A'}, 2,
+                    '00000000-0000-4000-8000-000000000002')
+        self.clock += dt.timedelta(minutes=2)
+        before = {p.name: p.read_bytes() for p in (self.root / 'Events').glob('*.json')}
+        state, info = store.replay(self.root)
+        self.assertEqual([item['id'] for item in state['hygiene']], ['HY1', 'HY2'])
+        self.assertEqual(info['warnings'], [])
+        self.assertEqual(state['hygiene'][1]['grade'], 'A')
+        self.assertIn('HY2 Old', store.render_page(state, info, today=self.clock.date()))
+        self.assertIn('# HY2 Old', store.render_item(state, info, 'H2'))
+        self.assertEqual(self.event('hygiene.add', {'text': 'New'})['new_ids'], ['HY3'])
+        for ident, grade in [('HY2', 'B'), ('H2', 'C')]:
+            self.event('hygiene.grade', {'id': ident, 'grade': grade})
+        self.event('item.update', {'collection': 'hygiene', 'id': 'H2', 'changes': {'text': 'Edited'}})
+        state, _ = store.replay(self.root)
+        self.assertEqual((state['hygiene'][1]['text'], state['hygiene'][1]['grade']), ('Edited', 'C'))
+        snap = store.create_snapshot(self.root, self.root / 'Snapshots')
+        saved = store.load_snapshots(self.root, [])[0][1]
+        self.assertEqual([item['id'] for item in saved['state']['hygiene']], ['HY1', 'HY2', 'HY3'])
+        self.assertIn('HY2 Edited', pathlib.Path(snap['prepared']).read_text(encoding='utf-8'))
+        self.assertEqual(before, {name: (self.root / 'Events' / name).read_bytes() for name in before})
+
+    def test_old_hygiene_snapshots_are_normalized_after_verification(self):
+        state, info = store.replay(self.root)
+        state['hygiene'][0]['id'] = 'H1'
+        snap = {'schema_version': 1, 'snapshot_id': 'old', 'created_at': store.utc_now(),
+                'included_event_ids': info['events'], 'state': state}
+        (self.root / 'Snapshots' / 'old.json').write_text(json.dumps(snap), encoding='utf-8')
+        state, info = store.replay(self.root)
+        self.assertEqual(info['snapshots_verified'], ['Snapshots/old.json'])
+        self.assertEqual(state['hygiene'][0]['id'], 'HY1')
+        checkpoint = store.create_snapshot(self.root, self.root / 'Snapshots')
+        path = pathlib.Path(checkpoint['prepared'])
+        text = path.read_text(encoding='utf-8')
+        snap = store.load_snapshots(self.root, [])[1][1]
+        snap['state']['hygiene'][0]['id'] = 'H1'
+        snap['state_sha256'] = store.digest(snap['state'])
+        store.seal(snap)
+        path.write_text(text[:text.rfind('```json') + len('```json')] + '\n' +
+                        json.dumps(snap) + '\n```\n', encoding='utf-8')
+        with mock.patch.object(store, 'prepare_bootstrap', side_effect=AssertionError('opened history')):
+            state, info = store.replay(self.root)
+        self.assertEqual(info['snapshots_verified'], ['Snapshots/' + path.name])
+        self.assertEqual(state['hygiene'][0]['id'], 'HY1')
+        self.assertEqual(self.event('hygiene.add', {'text': 'Next'})['new_ids'], ['HY2'])
+
+    def test_h_prefix_redirects_without_capture(self):
+        with self.assertRaisesRegex(store.StoreError, 'Hygiene uses HY:'):
+            store.parse_command('H: something')
 
     def test_snapshots(self):
         self.event('tom.add', {'text': 'Before snapshot'})

@@ -36,7 +36,7 @@ PREFIX_HANDLERS = {
 CANONICAL = 'sort_keys=true,separators=(comma,colon),ensure_ascii=false'
 TARGET = 'tthp'
 MASTER_PAGE = 'TTHP'
-ITEM_PREFIX = {'priorities': 'P', 'top_of_mind': 'TOM', 'timeline': 'TL', 'hygiene': 'H'}
+ITEM_PREFIX = {'priorities': 'P', 'top_of_mind': 'TOM', 'timeline': 'TL', 'hygiene': 'HY'}
 ADD_OPS = {'priority.add': 'priorities', 'tom.add': 'top_of_mind',
            'timeline.add': 'timeline', 'hygiene.add': 'hygiene'}
 STRIKABLE = ('priorities', 'top_of_mind', 'timeline')
@@ -174,6 +174,8 @@ def parse_prefix(text):
     if not match:
         raise StoreError('expected a capture prefix; run TTHP help')
     prefix, value = match.group(1).upper(), match.group(2).strip()
+    if prefix == 'H':
+        raise StoreError('Hygiene uses HY:')
     entry = next((item for item in data['prefixes'] if item['prefix'] == prefix + ':'), None)
     if entry is None:
         raise StoreError(f'unknown prefix {prefix}:; run TTHP help')
@@ -262,6 +264,21 @@ def next_item_id(items, prefix):
     return prefix + str(max([0] + [n for n in numbers if n]) + 1)
 
 
+def hygiene_id(ident):
+    if isinstance(ident, str) and re.fullmatch(r'H[0-9]+', ident):
+        return 'HY' + ident[1:]
+    return ident
+
+
+def normalize_hygiene(state):
+    items = state.get('hygiene')
+    if isinstance(items, list):
+        for item in items:
+            if isinstance(item, dict) and 'id' in item:
+                item['id'] = hygiene_id(item['id'])
+    return state
+
+
 def next_collection_id(state, family):
     """The next MEM, IDEA, READ or POD id; also checks the ids already in that list."""
     key, prefix, _ = COLLECTIONS[family]
@@ -314,6 +331,8 @@ def prepare_bootstrap(event):
         recount(state)
         state['applied_event_ids'] = [event['event_id']]
         check_state(state)
+        normalize_hygiene(state)
+        check_state(state)
     except (Rejected, KeyError, TypeError, ValueError) as exc:
         raise StoreError(f'the bootstrap state is invalid: {exc}') from None
     return state
@@ -355,6 +374,8 @@ def find(state, collection, ident):
     items = state.get(collection)
     if not isinstance(items, list):
         raise Rejected(f'unknown collection {collection!r}')
+    if collection == 'hygiene':
+        ident = hygiene_id(ident)
     hits = [item for item in items if item.get('id') == ident]
     if len(hits) != 1:
         raise Rejected(f'{ident!r} not found in {collection}')
@@ -456,6 +477,8 @@ def apply_operation(state, op, payload, event, notes):
         item = copy.deepcopy(payload)
         item['text'] = need_text(payload)
         wanted = item.pop('id', None)
+        if collection == 'hygiene':
+            wanted = hygiene_id(wanted)
         item['id'] = next_item_id(state[collection], ITEM_PREFIX[collection])
         if wanted and wanted != item['id']:
             notes.append(f"{wanted} was already taken, saved as {item['id']}")
@@ -807,6 +830,7 @@ def replay(root, unread_files=()):
                     or len(manifest) != len(set(manifest))):
                 return None
             check_state(snap['state'])
+            check_state(normalize_hygiene(copy.deepcopy(snap['state'])))
             parse_utc(snap['head_timestamp'])
             return (parse_utc(snap['head_timestamp']), snap['included_event_ids'][-1], name, snap)
         except (KeyError, ValueError, Rejected, TypeError):
@@ -845,7 +869,7 @@ def replay(root, unread_files=()):
             selected = None
     if selected:
         unread = [path for path in unread if path not in skip]
-        state = copy.deepcopy(snap['state'])
+        state = normalize_hygiene(copy.deepcopy(snap['state']))
         processed = list(snap['included_event_ids'])
         if unread:
             warnings.append('may be incomplete: unread files: ' + ', '.join(sorted(set(unread))))
@@ -916,7 +940,7 @@ def replay(root, unread_files=()):
                             'the listing may be incomplete or files were removed')
         elif ids != processed[:len(ids)]:
             warnings.append(f'{name} is out of step with the events and was ignored')
-        elif snap['state'] != at.get(ids[-1]):
+        elif normalize_hygiene(copy.deepcopy(snap['state'])) != at.get(ids[-1]):
             warnings.append(f'{name} does not match the replayed state and was ignored')
         else:
             verified.append(name)
@@ -1072,7 +1096,7 @@ def init(root, config, output):
         item = dict(entry) if isinstance(entry, dict) else {'text': str(entry)}
         if not str(item.get('text') or '').strip():
             raise StoreError('every hygiene item needs text')
-        item['id'] = f'H{number}'
+        item['id'] = f'HY{number}'
         item.setdefault('cadence', None)
         item.setdefault('grade', '?')
         item.setdefault('last_checked', None)
@@ -1287,7 +1311,9 @@ def footer(state, info):
 
 
 def render_item(state, info, ident):
-    prefixes = {'SL': 'swim_lanes', 'POM': 'poms', **{prefix: key for key, prefix, _ in COLLECTIONS.values()}}
+    prefixes = {'SL': 'swim_lanes', 'POM': 'poms', 'HY': 'hygiene',
+                **{prefix: key for key, prefix, _ in COLLECTIONS.values()}}
+    ident = hygiene_id(ident)
     collection = next((key for prefix, key in prefixes.items() if ident.startswith(prefix)), None)
     if not collection:
         raise StoreError(f"item views are for {', '.join(prefixes)} ids")
